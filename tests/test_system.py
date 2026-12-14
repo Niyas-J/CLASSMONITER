@@ -196,3 +196,57 @@ def test_strict_live_vs_demo_isolation_and_dashboard_endpoints(client):
     assert client.get("/api/v1/alerts", params={"mode": "LIVE"}).status_code == 200
     assert client.get("/api/v1/devices", params={"mode": "LIVE"}).status_code == 200
     assert client.get("/api/v1/settings").status_code == 200
+
+
+def test_executive_fleet_waste_efficiency_assistant_and_reports(client):
+    # Multi-classroom DEMO fleet + Executive Command Center
+    seed_fleet = client.post("/api/v1/demo/seed-fleet")
+    assert seed_fleet.status_code == 200
+
+    exec_data = client.get("/api/v1/executive", params={"mode": "DEMO"}).json()
+    assert exec_data["total_classrooms"] >= 3
+    assert len(exec_data["campus_intelligence_summary"]) >= 1
+    assert any(r["status_color"] in ("GREEN", "YELLOW", "RED", "GRAY") for r in exec_data["fleet"])
+
+    # Create a custom classroom + 1-to-1 device binding, then clean up
+    cr = client.post(
+        "/api/v1/classrooms",
+        json={"code": "CR-999", "name": "Test Seminar Room", "device_id": "ESP32-CR999-01"},
+    )
+    assert cr.status_code == 200
+    assert client.delete("/api/v1/classrooms/CR-999").status_code == 200
+
+    # Energy Efficiency Index & Waste Detection (verify tariff=0 disables financial savings)
+    eff = client.get("/api/v1/energy/efficiency", params={"classroom_code": "CR-102", "mode": "DEMO"}).json()
+    assert eff["score"] is not None
+    assert "Energy Efficiency Index" in eff["formula"]
+
+    client.post("/api/v1/settings/system", json={"electricity_tariff_per_kwh": 0.0})
+    waste_no_tariff = client.get("/api/v1/energy/waste", params={"classroom_code": "CR-102", "mode": "DEMO"}).json()
+    assert waste_no_tariff["classroom"]["financial_savings_available"] is False
+    assert waste_no_tariff["classroom"]["estimated_waste_cost"] is None
+
+    client.post("/api/v1/settings/system", json={"electricity_tariff_per_kwh": 8.0})
+
+    # AI Classroom Assistant grounded response
+    ai_resp = client.post(
+        "/api/v1/assistant/ask",
+        json={"question": "Which classrooms need attention?", "classroom_code": "CR-101", "mode": "DEMO"},
+    )
+    assert ai_resp.status_code == 200
+    assert len(ai_resp.json()["answer"]) > 20
+
+    # Branded PDF and CSV Report exports
+    pdf_resp = client.get(
+        "/api/v1/reports/download",
+        params={"report_type": "weekly_energy", "fmt": "pdf", "classroom_code": "CR-101", "mode": "DEMO"},
+    )
+    assert pdf_resp.status_code == 200
+    assert pdf_resp.content.startswith(b"%PDF")
+
+    csv_resp = client.get(
+        "/api/v1/reports/download",
+        params={"report_type": "daily_classroom", "fmt": "csv", "classroom_code": "CR-101", "mode": "DEMO"},
+    )
+    assert csv_resp.status_code == 200
+    assert b"recorded_at" in csv_resp.content

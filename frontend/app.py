@@ -1,4 +1,4 @@
-"""Main Streamlit Dashboard Entry Point (Apple iOS Clean UI)."""
+"""Main Streamlit Dashboard Entry Point — SMART CLASSROOM INTELLIGENCE."""
 
 import time
 import streamlit as st
@@ -12,6 +12,7 @@ from frontend.pages_core import (
     render_live_monitoring,
     render_occupancy,
 )
+from frontend.pages_fleet import render_ai_assistant, render_fleet
 from frontend.pages_ops import (
     render_alerts,
     render_hardware,
@@ -23,21 +24,21 @@ from frontend.styles import inject_theme, render_mode_banner, status_pill
 
 
 st.set_page_config(
-    page_title="Smart Classroom — Comfort & Energy",
-    page_icon="",
+    page_title="SMART CLASSROOM INTELLIGENCE",
+    page_icon="🏫",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-inject_theme()
-
 NAV_ITEMS = [
     "Dashboard",
+    "Classroom Fleet",
     "Live Monitoring",
     "Classroom Occupancy",
     "Energy Analytics",
     "AI Anomaly Detection",
     "Comfort Analysis",
+    "AI Assistant",
     "Smart Recommendations",
     "Alerts & Notifications",
     "Historical Reports",
@@ -51,7 +52,10 @@ def main() -> None:
         health = api_get("/api/v1/health")
         mode = health.get("active_mode", "DEMO")
         summary = api_get("/api/v1/summary", {"mode": mode})
+        exec_info = api_get("/api/v1/executive", {"mode": mode})
+        settings_info = api_get("/api/v1/settings")
     except BackendAPIError as exc:
+        inject_theme("Apple Light")
         st.error(
             f"**Cannot connect to Python FastAPI Backend** (`{exc}`).\n\n"
             "Start the backend server first:\n"
@@ -59,17 +63,20 @@ def main() -> None:
         )
         return
 
+    theme_name = settings_info.get("system_settings", {}).get("ui_theme", "Apple Light")
+    inject_theme(theme_name)
+
     classrooms = [c["classroom_code"] for c in summary.get("classrooms", [])] or ["CR-101"]
 
     with st.sidebar:
         st.markdown(
             """
             <div style="padding: 4px 0 8px 0;">
-                <div style="font-size:1.18rem;font-weight:700;letter-spacing:-0.02em;color:#1D1D1F;">
-                    Smart Classroom
+                <div style="font-size:1.05rem;font-weight:700;letter-spacing:-0.02em;">
+                    SMART CLASSROOM INTELLIGENCE
                 </div>
-                <div style="font-size:0.8rem;color:#6E6E73;">
-                    Comfort & Energy Intelligence
+                <div style="font-size:0.78rem;opacity:0.72;">
+                    Intelligence for Better Learning Environments.
                 </div>
             </div>
             """,
@@ -82,14 +89,15 @@ def main() -> None:
             unsafe_allow_html=True,
         )
 
-        selected_classroom = st.selectbox("Classroom", classrooms, index=0)
+        selected_classroom = st.selectbox("Classroom Selector", classrooms, index=0)
         st.markdown("<div style='height:4px'></div>", unsafe_allow_html=True)
         selected_page = st.radio("Navigation", NAV_ITEMS, index=0, label_visibility="collapsed")
 
         st.markdown("---")
         unread = summary.get("unread_alerts_count", 0)
+        crit = exec_info.get("critical_alerts_count", 0)
         if unread > 0:
-            st.warning(f"{unread} unread alert(s)")
+            st.warning(f"🔔 {unread} unread alert(s) ({crit} critical)")
 
         auto_refresh = st.checkbox("Auto-refresh (5s)", value=False)
         if st.button("Refresh", width="stretch"):
@@ -106,11 +114,15 @@ def main() -> None:
         mode=mode,
         esp32_status=summary.get("esp32_connection_status", "NEVER_CONNECTED"),
         last_seen=summary.get("esp32_last_seen_at"),
+        unread_alerts=unread_now,
+        critical_alerts=exec_info.get("critical_alerts_count", 0),
     )
 
     try:
         if selected_page == "Dashboard":
             render_dashboard(mode, selected_classroom)
+        elif selected_page == "Classroom Fleet":
+            render_fleet(mode)
         elif selected_page == "Live Monitoring":
             render_live_monitoring(mode, selected_classroom)
         elif selected_page == "Classroom Occupancy":
@@ -121,6 +133,8 @@ def main() -> None:
             render_anomalies(mode, selected_classroom)
         elif selected_page == "Comfort Analysis":
             render_comfort(mode, selected_classroom)
+        elif selected_page == "AI Assistant":
+            render_ai_assistant(mode, selected_classroom)
         elif selected_page == "Smart Recommendations":
             render_recommendations(mode, selected_classroom)
         elif selected_page == "Alerts & Notifications":

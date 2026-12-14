@@ -7,6 +7,7 @@ import logging
 from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi.responses import Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -23,19 +24,28 @@ from backend.models import (
     SystemSetting,
 )
 from backend.schemas import (
+    AssistantQueryRequest,
+    ClassroomCreateRequest,
     ClassroomUpdateRequest,
     DemoScenarioRequest,
+    DeviceRegisterRequest,
     HeartbeatPayload,
     ModeUpdateRequest,
+    SystemTariffRequest,
     TelemetryPayload,
 )
 from backend.services.alerts import check_offline_devices
 from backend.services.anomaly_detection import retrain_and_score_history
+from backend.services.assistant import answer_classroom_question
 from backend.services.comfort import COMFORT_DISCLAIMER, compute_comfort_score
+from backend.services.efficiency import compute_energy_efficiency_score
 from backend.services.energy import CURRENT_SENSOR_SPECS
+from backend.services.executive import build_executive_overview
 from backend.services.ingestion import get_system_setting, process_telemetry
 from backend.services.occupancy import check_occupancy_timeouts, get_mode_occupancy_state
+from backend.services.reports import export_report_csv, export_report_pdf, generate_report_data
 from backend.services.simulator import build_demo_payload, seed_demo_baseline
+from backend.services.waste import compute_campus_waste_summary, compute_classroom_waste
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -799,3 +809,227 @@ def reset_demo_data(db: Session = Depends(get_db)):
     db.query(Recommendation).filter(Recommendation.mode == "DEMO").delete()
     db.query(Device).filter(Device.mode == "DEMO").delete()
     return {"status": "reset", "mode": "DEMO"}
+
+
+# ------------------------------------------------------------------------------
+# Executive Command Center, Waste, Efficiency, Fleet, Assistant & Reports
+# ------------------------------------------------------------------------------
+
+@app.get("/api/v1/executive")
+def get_executive_overview(
+    mode: Literal["LIVE", "DEMO"] | None = None,
+    db: Session = Depends(get_db),
+):
+    """Campus-wide management KPIs, Intelligence Summary, and Multi-Classroom Fleet."""
+    m = _active_mode(db, mode)
+    return build_executive_overview(db, mode=m)
+
+
+@app.get("/api/v1/energy/waste")
+def get_energy_waste(
+    classroom_code: str | None = None,
+    mode: Literal["LIVE", "DEMO"] | None = None,
+    db: Session = Depends(get_db),
+):
+    """Detailed Energy Waste Detection rules and cost analysis."""
+    m = _active_mode(db, mode)
+    if classroom_code:
+        classroom = _resolve_classroom(db, classroom_code)
+        return {
+            "classroom": compute_classroom_waste(db, classroom, mode=m),
+            "campus": compute_campus_waste_summary(db, mode=m),
+        }
+    return {"campus": compute_campus_waste_summary(db, mode=m)}
+
+
+@app.get("/api/v1/energy/efficiency")
+def get_energy_efficiency(
+    classroom_code: str | None = None,
+    mode: Literal["LIVE", "DEMO"] | None = None,
+    db: Session = Depends(get_db),
+):
+    """Return documented Energy Efficiency Index (separate from Comfort Score)."""
+    m = _active_mode(db, mode)
+    classroom = _resolve_classroom(db, classroom_code)
+    return compute_energy_efficiency_score(db, classroom, mode=m)
+
+
+@app.get("/api/v1/classrooms")
+def list_classrooms(
+    mode: Literal["LIVE", "DEMO"] | None = None,
+    db: Session = Depends(get_db),
+):
+    """List all monitored classrooms with live/demo status, device binding, and metrics."""
+    m = _active_mode(db, mode)
+    return build_executive_overview(db, mode=m)["fleet"]
+
+
+@app.post("/api/v1/classrooms")
+def create_classroom(req: ClassroomCreateRequest, db: Session = Depends(get_db)):
+    """Create a new classroom and bind a dedicated ESP32 device identifier (1-to-1)."""
+    code = req.code.strip().upper()
+    if db.query(Classroom).filter(Classroom.code == code).first():
+        raise HTTPException(status_code=409, detail=f"Classroom {code} already exists")
+
+    classroom = Classroom(
+        code=code,
+        name=req.name.strip(),
+        building=req.building.strip(),
+        floor=req.floor.strip(),
+        capacity=req.capacity,
+        nominal_voltage_v=req.nominal_voltage_v,
+        supply_type=req.supply_type,
+        standby_power_threshold_w=req.standby_power_threshold_w,
+    )
+    db.add(classroom)
+    db.flush()
+
+    dev_id = (req.device_id or f"ESP32-{code}-01").strip()
+    if db.query(Device).filter(Device.device_id == dev_id).first():
+        raise HTTPException(status_code=409, detail=f"Device ID {dev_id} is already assigned to another classroom")
+
+    db.add(
+        Device(
+            device_id=dev_id,
+            classroom_id=classroom.id,
+            current_sensor_model=req.current_sensor_model,
+            connection_status="NEVER_CONNECTED",
+            mode="LIVE",
+        )
+    )
+    return {"status": "created", "classroom_code": code, "device_id": dev_id}
+
+
+@app.delete("/api/v1/classrooms/{classroom_code}")
+def delete_classroom(classroom_code: str, db: Session = Depends(get_db)):
+    """Remove a classroom (prevents removing the last remaining classroom)."""
+    total = db.query(Classroom).count()
+    if total <= 1:
+        raise HTTPException(status_code=400, detail="Cannot delete the last remaining classroom")
+    classroom = _resolve_classroom(db, classroom_code)
+    db.delete(classroom)
+    return {"status": "deleted", "classroom_code": classroom_code}
+
+
+@app.post("/api/v1/devices/register")
+def register_or_reassign_device(req: DeviceRegisterRequest, db: Session = Depends(get_db)):
+    """Register an ESP32 node and assign it exclusively to one classroom."""
+    classroom = _resolve_classroom(db, req.classroom_code)
+    dev = db.query(Device).filter(Device.device_id == req.device_id).first()
+    if not dev:
+        dev = Device(device_id=req.device_id, classroom_id=classroom.id, mode="LIVE")
+        db.add(dev)
+    dev.classroom_id = classroom.id
+    dev.board_type = req.board_type
+    dev.firmware_version = req.firmware_version
+    dev.current_sensor_model = req.current_sensor_model
+    dev.ldr_mode = req.ldr_mode
+    dev.sound_mode = req.sound_mode
+    return {"status": "registered", "device_id": dev.device_id, "classroom_code": classroom.code}
+
+
+@app.post("/api/v1/settings/system")
+def update_system_preferences(req: SystemTariffRequest, db: Session = Depends(get_db)):
+    """Update validated global settings (tariff, currency, ML sensitivity, interval, theme)."""
+    mapping = {
+        "electricity_tariff_per_kwh": req.electricity_tariff_per_kwh,
+        "currency_symbol": req.currency_symbol,
+        "ai_contamination": req.ai_contamination,
+        "telemetry_interval_sec": req.telemetry_interval_sec,
+        "ui_theme": req.ui_theme,
+    }
+    for key, val in mapping.items():
+        if val is None:
+            continue
+        row = db.query(SystemSetting).filter(SystemSetting.setting_key == key).first()
+        if not row:
+            db.add(SystemSetting(setting_key=key, setting_value=str(val)))
+        else:
+            row.setting_value = str(val)
+    return {"status": "updated"}
+
+
+@app.post("/api/v1/demo/seed-fleet")
+def seed_multi_classroom_demo_fleet(db: Session = Depends(get_db)):
+    """Create sample campus classrooms (CR-101, CR-102, LAB-201) and seed DEMO scenarios."""
+    samples = [
+        ("CR-102", "Lecture Hall 102", "Engineering Block A", "1st Floor", 80, "empty_waste"),
+        ("LAB-201", "AI & IoT Lab 201", "Innovation Wing", "2nd Floor", 45, "hot_humid_noisy"),
+    ]
+    for code, name, bldg, floor, cap, _ in samples:
+        c = db.query(Classroom).filter(Classroom.code == code).first()
+        if not c:
+            c = Classroom(code=code, name=name, building=bldg, floor=floor, capacity=cap)
+            db.add(c)
+            db.flush()
+            db.add(
+                Device(
+                    device_id=f"ESP32-{code}-01",
+                    classroom_id=c.id,
+                    connection_status="NEVER_CONNECTED",
+                    mode="LIVE",
+                )
+            )
+
+    total_created = 0
+    for code, _, _, _, _, tail_scenario in [("CR-101", "", "", "", 60, "normal_occupied"), *samples]:
+        c = db.query(Classroom).filter(Classroom.code == code).first()
+        total_created += seed_demo_baseline(db, c, process_telemetry, count=40)
+        ts_now = datetime.utcnow()
+        process_telemetry(db, build_demo_payload(c, tail_scenario, ts_now), mode="DEMO", commit_each=False)
+        if code == "CR-102":
+            process_telemetry(
+                db,
+                build_demo_payload(c, "energy_spike_anomaly", ts_now + timedelta(seconds=2)),
+                mode="DEMO",
+                commit_each=False,
+            )
+
+    return {"status": "ok", "mode": "DEMO", "seeded_points": total_created}
+
+
+@app.post("/api/v1/assistant/ask")
+def ask_ai_assistant(req: AssistantQueryRequest, db: Session = Depends(get_db)):
+    """Answer user questions using deterministic queries over live DB & ML state."""
+    m = _active_mode(db, req.mode)
+    return answer_classroom_question(
+        db,
+        question=req.question,
+        classroom_code=req.classroom_code,
+        mode=m,
+    )
+
+
+@app.get("/api/v1/reports/download")
+def download_professional_report(
+    report_type: Literal[
+        "daily_classroom",
+        "weekly_energy",
+        "monthly_environmental",
+        "ai_anomaly",
+        "hardware_health",
+    ] = "daily_classroom",
+    fmt: Literal["pdf", "csv"] = "pdf",
+    classroom_code: str | None = None,
+    mode: Literal["LIVE", "DEMO"] | None = None,
+    db: Session = Depends(get_db),
+):
+    """Generate branded PDF or CSV report for the requested reporting scope."""
+    m = _active_mode(db, mode)
+    classroom = _resolve_classroom(db, classroom_code)
+    data = generate_report_data(db, classroom, report_type=report_type, mode=m)
+    filename = f"{classroom.code}_{report_type}_{m.lower()}.{fmt}"
+
+    if fmt == "csv":
+        content = export_report_csv(data)
+        return Response(
+            content=content,
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    content = export_report_pdf(data)
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

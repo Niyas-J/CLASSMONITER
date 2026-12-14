@@ -142,6 +142,22 @@ def ensure_tables_and_seed(engine=None) -> None:
                 str(settings.ai_contamination),
                 "Isolation Forest expected anomaly proportion",
             ),
+            "electricity_tariff_per_kwh": (
+                "8.0",
+                "Electricity unit rate per kWh for cost & savings calculation",
+            ),
+            "currency_symbol": (
+                "₹",
+                "Currency symbol displayed in energy waste & executive reports",
+            ),
+            "telemetry_interval_sec": (
+                "5",
+                "Expected ESP32 telemetry transmission interval in seconds",
+            ),
+            "ui_theme": (
+                "Apple Light",
+                "Dashboard visual theme: Apple Light or Midnight Slate",
+            ),
         }
         for key, (val, desc) in defaults.items():
             existing = db.query(SystemSetting).filter(SystemSetting.setting_key == key).first()

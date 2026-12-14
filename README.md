@@ -108,3 +108,6 @@ Follow [`docs/HARDWARE_WIRING_GUIDE.md`](docs/HARDWARE_WIRING_GUIDE.md) to wire 
 ```powershell
 pytest -v
 ```
+
+## Database Backup & Recovery
+See [`docs/DATABASE_BACKUP_GUIDE.md`](docs/DATABASE_BACKUP_GUIDE.md) for MySQL `mysqldump`, restore, and Docker volume backup procedures.

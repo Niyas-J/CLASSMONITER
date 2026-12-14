@@ -153,3 +153,62 @@ class DemoScenarioRequest(BaseModel):
         "sensor_disconnect",
     ] = "normal_occupied"
     ticks: int = Field(default=1, ge=1, le=200)
+
+
+class ClassroomCreateRequest(BaseModel):
+    """Register a new classroom node in the campus fleet."""
+
+    code: str = Field(..., min_length=2, max_length=32)
+    name: str = Field(..., min_length=2, max_length=120)
+    building: str = Field(default="Engineering Block A", max_length=120)
+    floor: str = Field(default="1st Floor", max_length=32)
+    capacity: int = Field(default=60, ge=1, le=1000)
+    nominal_voltage_v: float = Field(default=12.0, ge=0.0, le=500.0)
+    supply_type: Literal["DC", "AC"] = "DC"
+    standby_power_threshold_w: float = Field(default=1.5, ge=0.0, le=5000.0)
+    device_id: str | None = Field(default=None, max_length=64)
+    current_sensor_model: Literal[
+        "ACS712_5A",
+        "ACS712_20A",
+        "ACS712_30A",
+        "SCT013_30A",
+        "INA219_DC",
+        "UNCONFIGURED",
+    ] = "ACS712_5A"
+
+
+class SystemTariffRequest(BaseModel):
+    """Update tariff, currency, ML sensitivity, collection interval, and theme."""
+
+    electricity_tariff_per_kwh: float | None = Field(default=None, ge=0.0, le=1000.0)
+    currency_symbol: str | None = Field(default=None, min_length=1, max_length=8)
+    ai_contamination: float | None = Field(default=None, ge=0.01, le=0.25)
+    telemetry_interval_sec: int | None = Field(default=None, ge=1, le=3600)
+    ui_theme: Literal["Apple Light", "Midnight Slate"] | None = None
+
+
+class DeviceRegisterRequest(BaseModel):
+    """Register or reassign an ESP32 hardware device to a single classroom."""
+
+    device_id: str = Field(..., min_length=2, max_length=64)
+    classroom_code: str = Field(..., min_length=2, max_length=32)
+    board_type: str = Field(default="ESP32-DevKit-V1", max_length=64)
+    firmware_version: str = Field(default="1.0.0", max_length=32)
+    current_sensor_model: Literal[
+        "ACS712_5A",
+        "ACS712_20A",
+        "ACS712_30A",
+        "SCT013_30A",
+        "INA219_DC",
+        "UNCONFIGURED",
+    ] = "ACS712_5A"
+    ldr_mode: Literal["ANALOG", "DIGITAL"] = "ANALOG"
+    sound_mode: Literal["ANALOG", "DIGITAL"] = "ANALOG"
+
+
+class AssistantQueryRequest(BaseModel):
+    """Question submitted to the grounded AI Classroom Assistant."""
+
+    question: str = Field(..., min_length=1, max_length=500)
+    classroom_code: str | None = None
+    mode: Literal["LIVE", "DEMO"] | None = None
