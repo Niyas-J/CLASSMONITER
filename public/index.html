@@ -460,6 +460,11 @@
     refreshAll().catch(err => {
       document.getElementById("content").innerHTML = `<div class="alert-box">Backend error: ${err.message}</div>`;
     });
+    setInterval(() => {
+      if (activeMode === "LIVE" && (activePage === "dashboard" || activePage === "live")) {
+        refreshAll().catch(() => {});
+      }
+    }, 2500);
   </script>
 </body>
 </html>

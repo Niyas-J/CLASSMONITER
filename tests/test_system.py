@@ -262,3 +262,31 @@ def test_duplicate_telemetry_protection(client):
     r2 = client.post("/api/v1/telemetry", json=body, headers={"X-API-Key": "test-secret-key"})
     assert r2.status_code == 200
     assert r2.json()["status"] == "duplicate_skipped"
+
+
+def test_flat_esp32_payload_and_usb_text_parser(client):
+    from scripts.usb_bridge import parse_text_block
+
+    sample_serial = [
+        "SMART CLASSROOM READINGS",
+        "Temperature: 28.40 C",
+        "Humidity: 61.20 %",
+        "LM393 Digital: 1",
+        "ACS712 ADC: 2350",
+        "ACS712 Output: 2.685 V",
+    ]
+    parsed = parse_text_block(sample_serial)
+    assert parsed is not None
+    assert parsed["temperature_c"] == pytest.approx(28.4)
+    assert parsed["humidity_percent"] == pytest.approx(61.2)
+    assert parsed["lm393_digital"] == 1
+    assert parsed["acs712_output_voltage"] == pytest.approx(2.685)
+
+    # Post flat JSON directly to /api/v1/telemetry (auto-activates LIVE mode)
+    r = client.post("/api/v1/telemetry", json=parsed, headers={"X-API-Key": "test-secret-key"})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["status"] == "accepted"
+    assert data["mode"] == "LIVE"
+    assert data["power_w"] == pytest.approx(12.0, rel=0.05)  # |(2.685-2.5)/0.185| = 1.0A * 12V = 12W
+    assert client.get("/api/v1/health").json()["active_mode"] == "LIVE"

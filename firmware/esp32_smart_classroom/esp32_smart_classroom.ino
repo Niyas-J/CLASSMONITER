@@ -1,217 +1,66 @@
 /*
  * ============================================================================
- * AI-Based Smart Classroom Comfort & Energy Optimization System
- * ESP32 Hardware Telemetry Firmware (Arduino C++)
+ * Smart Classroom Comfort & Energy Optimization System
+ * Fast ESP32 Firmware (Wi-Fi Keep-Alive + USB Serial JSON Auto-Bridge)
  * ============================================================================
- * Required Libraries (Install via Arduino Library Manager):
- *   1. DHT sensor library by Adafruit (+ Adafruit Unified Sensor)
- *   2. ArduinoJson by Benoit Blanchon (v7.x)
- *   3. (Optional, only if CURRENT_SENSOR_MODEL == "INA219_DC") Adafruit INA219
+ * Hardware:
+ *   - DHT11 Temperature & Humidity -> GPIO 4
+ *   - LM393 Digital Sensor         -> GPIO 27
+ *   - ACS712 Current Sensor        -> GPIO 34 (12k/20k divider, gain 1.60)
  *
- * Board: ESP32 Dev Module (esp32 by Espressif Systems)
+ * Libraries:
+ *   - DHT sensor library (Adafruit) + Adafruit Unified Sensor
+ *   - ArduinoJson (v7.x)
  * ============================================================================
  */
 
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <DHT.h>
 #include "config.h"
 
-#if defined(USE_INA219)
-  #include <Wire.h>
-  #include <Adafruit_INA219.h>
-  Adafruit_INA219 ina219;
-  bool ina219Ready = false;
-#endif
+DHT dht(PIN_DHT, DHT_TYPE);
 
-DHT dht(PIN_DHT22, DHT_TYPE);
+WiFiClient plainClient;
+WiFiClientSecure secureClient;
+HTTPClient http;
+bool httpInitialized = false;
 
-float calibratedZeroMv = DEFAULT_ZERO_OFFSET_MV;
+float zeroOffsetVolts = DEFAULT_ZERO_VOLTS;
 unsigned long lastTelemetryMs = 0;
+unsigned long lastWifiAttemptMs = 0;
 
 // ----------------------------------------------------------------------------
-// Helper: Connect or Reconnect Wi-Fi
+// Non-blocking Fast Wi-Fi Connection
 // ----------------------------------------------------------------------------
-void ensureWiFiConnected() {
+void ensureWiFiFast() {
   if (WiFi.status() == WL_CONNECTED) return;
 
-  Serial.print("[WiFi] Connecting to ");
-  Serial.println(WIFI_SSID);
+  unsigned long now = millis();
+  if (now - lastWifiAttemptMs < 5000) return;
+  lastWifiAttemptMs = now;
+
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false); // Disable modem sleep for lowest latency
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-
-  unsigned long startAttempt = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - startAttempt < 15000) {
-    delay(400);
-    Serial.print(".");
-  }
-  Serial.println();
-
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.print("[WiFi] Connected! IP: ");
-    Serial.print(WiFi.localIP());
-    Serial.print(" | RSSI: ");
-    Serial.println(WiFi.RSSI());
-  } else {
-    Serial.println("[WiFi] Connection attempt timed out; will retry next cycle.");
-  }
+  Serial.println("[WiFi] Connecting in background...");
 }
 
 // ----------------------------------------------------------------------------
-// Helper: Current Sensor Sensitivity Lookup
+// Boot Zero-Current Calibration (Keep Load OFF at Boot)
 // ----------------------------------------------------------------------------
-float getCurrentSensitivityMvPerA() {
-  String model = String(CURRENT_SENSOR_MODEL);
-  if (model == "ACS712_5A")  return ACS712_5A_SENS_MV_A;
-  if (model == "ACS712_20A") return ACS712_20A_SENS_MV_A;
-  if (model == "ACS712_30A") return ACS712_30A_SENS_MV_A;
-  if (model == "SCT013_30A") return SCT013_30A_SENS_MV_A;
-  return 0.0f;
-}
-
-// ----------------------------------------------------------------------------
-// Helper: Zero-Current Offset Calibration on Boot (Load Must Be OFF)
-// ----------------------------------------------------------------------------
-void calibrateCurrentZeroOffset() {
-  String model = String(CURRENT_SENSOR_MODEL);
-  if (model == "UNCONFIGURED" || model == "INA219_DC") return;
-
+void calibrateACS712Zero() {
   long mvSum = 0;
-  const int samples = 200;
-  for (int i = 0; i < samples; i++) {
-    mvSum += analogReadMilliVolts(PIN_CURRENT_ANALOG);
+  const int N = 120;
+  for (int i = 0; i < N; i++) {
+    mvSum += analogReadMilliVolts(PIN_ACS712_ANALOG);
     delay(2);
   }
-  calibratedZeroMv = (float)mvSum / (float)samples;
-  Serial.print("[CAL] Zero-current ADC offset (mV at ESP32 pin): ");
-  Serial.println(calibratedZeroMv, 2);
-}
-
-// ----------------------------------------------------------------------------
-// Helper: Read Current Sensor (DC Averaging or AC RMS Sampling)
-// ----------------------------------------------------------------------------
-void readCurrentSensor(int &outRawAdc, float &outPinMv, float &outCurrentA, String &outStatus) {
-  String model = String(CURRENT_SENSOR_MODEL);
-  outRawAdc = 0;
-  outPinMv = 0.0f;
-  outCurrentA = 0.0f;
-
-  if (model == "UNCONFIGURED") {
-    outStatus = "NOT_CONNECTED";
-    return;
-  }
-
-#if defined(USE_INA219)
-  if (model == "INA219_DC") {
-    if (!ina219Ready) {
-      outStatus = "NOT_CONNECTED";
-      return;
-    }
-    float ma = ina219.getCurrent_mA();
-    outCurrentA = max(0.0f, ma / 1000.0f);
-    outPinMv = ina219.getBusVoltage_V() * 1000.0f;
-    outStatus = "OK";
-    return;
-  }
-#endif
-
-  float sens = getCurrentSensitivityMvPerA();
-  if (sens <= 0.0f) {
-    outStatus = "CALIBRATION_NEEDED";
-    return;
-  }
-
-  outRawAdc = analogRead(PIN_CURRENT_ANALOG);
-
-  // Detect obvious open/floating or shorted ADC rail only as diagnostic
-  if (CURRENT_IS_DC_CIRCUIT) {
-    // DC Bench Test: Average 100 ADC millivolt readings for stability
-    long sumMv = 0;
-    const int N = 100;
-    for (int i = 0; i < N; i++) {
-      sumMv += analogReadMilliVolts(PIN_CURRENT_ANALOG);
-      delayMicroseconds(300);
-    }
-    outPinMv = (float)sumMv / (float)N;
-    float deltaSensorMv = (outPinMv - calibratedZeroMv) * CURRENT_ADC_DIVIDER_GAIN;
-    outCurrentA = fabs(deltaSensorMv) / sens;
-  } else {
-    // AC Mains RMS Sampling over 100ms (~5 cycles at 50Hz / 6 cycles at 60Hz)
-    unsigned long startUs = micros();
-    double sqSum = 0.0;
-    long count = 0;
-    float mvAccumulator = 0.0f;
-
-    while (micros() - startUs < 100000UL) {
-      float mv = (float)analogReadMilliVolts(PIN_CURRENT_ANALOG);
-      float centeredSensorMv = (mv - calibratedZeroMv) * CURRENT_ADC_DIVIDER_GAIN;
-      sqSum += (double)centeredSensorMv * (double)centeredSensorMv;
-      mvAccumulator += mv;
-      count++;
-    }
-    outPinMv = (count > 0) ? (mvAccumulator / count) : 0.0f;
-    double rmsMv = (count > 0) ? sqrt(sqSum / count) : 0.0;
-    outCurrentA = (float)(rmsMv / sens);
-  }
-
-  if (outCurrentA < CURRENT_NOISE_FLOOR_A) {
-    outCurrentA = 0.0f;
-  }
-  outStatus = "OK";
-}
-
-// ----------------------------------------------------------------------------
-// Helper: Sample Sound Sensor (Peak-to-Peak Envelope over 50ms for Analog)
-// ----------------------------------------------------------------------------
-void readSoundSensor(int &outRaw, float &outPeakMv, bool &outDigital, float &outEstDb) {
-  if (SOUND_MODE_IS_ANALOG) {
-    unsigned long startMs = millis();
-    int minVal = 4095;
-    int maxVal = 0;
-    while (millis() - startMs < 50) {
-      int sample = analogRead(PIN_SOUND_ANALOG);
-      if (sample < minVal) minVal = sample;
-      if (sample > maxVal) maxVal = sample;
-    }
-    outRaw = maxVal - minVal;
-    // Fallback to instantaneous amplitude if DC-envelope module
-    if (outRaw < 20) {
-      outRaw = analogRead(PIN_SOUND_ANALOG);
-    }
-    outPeakMv = (outRaw / 4095.0f) * 3300.0f;
-    outDigital = (outRaw > 2400);
-    // Approximate uncalibrated dB scale for relative classroom monitoring
-    outEstDb = 32.0f + (outRaw / 4095.0f) * 58.0f;
-  } else {
-    outDigital = (digitalRead(PIN_SOUND_DIGITAL) == HIGH);
-    outRaw = outDigital ? 4095 : 0;
-    outPeakMv = outDigital ? 3300.0f : 0.0f;
-    outEstDb = -1.0f; // Unavailable in digital threshold-only mode
-  }
-}
-
-// ----------------------------------------------------------------------------
-// Helper: Sample LDR Light Sensor
-// ----------------------------------------------------------------------------
-void readLdrSensor(int &outRaw, float &outMv, bool &outDigital, float &outEstLux) {
-  if (LDR_MODE_IS_ANALOG) {
-    long rawSum = 0;
-    for (int i = 0; i < 16; i++) {
-      rawSum += analogRead(PIN_LDR_ANALOG);
-      delay(2);
-    }
-    outRaw = (int)(rawSum / 16);
-    outMv = (outRaw / 4095.0f) * 3300.0f;
-    outDigital = (outRaw < 1200);
-    // Approximate lux curve (calibrate against a reference lux meter for your specific LDR + resistor)
-    outEstLux = (outRaw / 4095.0f) * 800.0f;
-  } else {
-    outDigital = (digitalRead(PIN_LDR_DIGITAL) == HIGH);
-    outRaw = outDigital ? 4095 : 0;
-    outMv = outDigital ? 3300.0f : 0.0f;
-    outEstLux = -1.0f;
-  }
+  float pinVolts = ((float)mvSum / (float)N) / 1000.0f;
+  zeroOffsetVolts = pinVolts * ACS712_DIVIDER_GAIN;
+  Serial.printf("[CAL] ACS712 Zero Offset: %.3f V\n", zeroOffsetVolts);
 }
 
 // ----------------------------------------------------------------------------
@@ -219,152 +68,101 @@ void readLdrSensor(int &outRaw, float &outMv, bool &outDigital, float &outEstLux
 // ----------------------------------------------------------------------------
 void setup() {
   Serial.begin(115200);
-  delay(500);
-  Serial.println("\n=== Smart Classroom ESP32 Node Booting ===");
+  analogReadResolution(12);
+  analogSetAttenuation(ADC_11db);
 
-  analogReadResolution(12); // 0..4095
-  analogSetAttenuation(ADC_11db); // Full ~0..3.3V ADC range
-
+  pinMode(PIN_LM393_DIGITAL, INPUT);
   dht.begin();
-  pinMode(PIN_PIR_MOTION, INPUT);
 
-  if (!LDR_MODE_IS_ANALOG)   pinMode(PIN_LDR_DIGITAL, INPUT);
-  if (!SOUND_MODE_IS_ANALOG) pinMode(PIN_SOUND_DIGITAL, INPUT);
-
-#if defined(USE_INA219)
-  Wire.begin(21, 22);
-  ina219Ready = ina219.begin();
-  if (!ina219Ready) {
-    Serial.println("[WARN] INA219 not detected on I2C (SDA=21, SCL=22)");
-  }
-#endif
-
-  if (AUTO_CALIBRATE_ZERO_ON_BOOT) {
-    calibrateCurrentZeroOffset();
+  if (AUTO_CALIBRATE_ZERO) {
+    calibrateACS712Zero();
   }
 
-  ensureWiFiConnected();
+  secureClient.setInsecure(); // Allow HTTPS to Vercel without hardcoded root CA
+  http.setReuse(true);        // Persistent HTTP Keep-Alive for fast telemetry
+  http.setTimeout(HTTP_TIMEOUT_MS);
+
+  ensureWiFiFast();
+  Serial.println("SMART CLASSROOM FAST SYSTEM READY");
 }
 
 // ----------------------------------------------------------------------------
-// Main Loop
+// Fast Main Loop (1-second cycle; prints USB JSON + posts over Wi-Fi)
 // ----------------------------------------------------------------------------
 void loop() {
-  ensureWiFiConnected();
+  ensureWiFiFast();
 
   unsigned long now = millis();
   if (now - lastTelemetryMs < TELEMETRY_INTERVAL_MS) {
-    delay(50);
+    delay(10);
     return;
   }
   lastTelemetryMs = now;
 
-  // 1. Read DHT22
-  float tempC = dht.readTemperature();
-  float humPct = dht.readHumidity();
-  bool dhtOk = !(isnan(tempC) || isnan(humPct));
+  // 1. DHT11 (note: DHT11 hardware refresh rate is ~1 Hz)
+  float temperature = dht.readTemperature();
+  float humidity = dht.readHumidity();
+  bool dhtValid = !isnan(temperature) && !isnan(humidity);
 
-  // 2. Read PIR Motion
-  int pirRaw = digitalRead(PIN_PIR_MOTION);
-  bool motionDetected = (pirRaw == HIGH);
+  // 2. LM393 Digital
+  int lm393Status = digitalRead(PIN_LM393_DIGITAL);
 
-  // 3. Read LDR
-  int ldrRaw = 0; float ldrMv = 0.0f; bool ldrDig = false; float estLux = 0.0f;
-  readLdrSensor(ldrRaw, ldrMv, ldrDig, estLux);
+  // 3. ACS712 Current (fast 32-sample average)
+  int acsRaw = analogRead(PIN_ACS712_ANALOG);
+  long mvAcc = 0;
+  const int SAMPLES = 32;
+  for (int i = 0; i < SAMPLES; i++) {
+    mvAcc += analogReadMilliVolts(PIN_ACS712_ANALOG);
+  }
+  float acsOutputVoltage = (((float)mvAcc / (float)SAMPLES) / 1000.0f) * ACS712_DIVIDER_GAIN;
+  float currentA = fabs(acsOutputVoltage - zeroOffsetVolts) / ACS712_SENS_V_PER_A;
+  if (currentA < CURRENT_NOISE_FLOOR_A) currentA = 0.0f;
 
-  // 4. Read Sound
-  int soundRaw = 0; float soundMv = 0.0f; bool soundDig = false; float estDb = 0.0f;
-  readSoundSensor(soundRaw, soundMv, soundDig, estDb);
-
-  // 5. Read Current
-  int currRaw = 0; float currMv = 0.0f; float currA = 0.0f; String currStatus = "OK";
-  readCurrentSensor(currRaw, currMv, currA, currStatus);
-
-  // 6. Build JSON Payload
+  // 4. Build JSON Payload (flat + calibrated current_a)
   JsonDocument doc;
   doc["device_id"] = DEVICE_ID;
   doc["classroom_code"] = CLASSROOM_CODE;
-  doc["board_type"] = BOARD_TYPE;
-  doc["firmware_version"] = FIRMWARE_VERSION;
-  doc["wifi_ssid"] = WIFI_SSID;
+  doc["mode"] = "LIVE";
+  if (dhtValid) {
+    doc["temperature_c"] = serialized(String(temperature, 2));
+    doc["humidity_percent"] = serialized(String(humidity, 2));
+  } else {
+    doc["temperature_c"] = nullptr;
+    doc["humidity_percent"] = nullptr;
+  }
+  doc["lm393_digital"] = lm393Status;
+  doc["acs712_adc_raw"] = acsRaw;
+  doc["acs712_output_voltage"] = serialized(String(acsOutputVoltage, 3));
+  doc["current_a"] = serialized(String(currentA, 4));
+  doc["current_zero_offset_v"] = serialized(String(zeroOffsetVolts, 3));
   doc["wifi_rssi"] = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0;
-  doc["ip_address"] = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : "0.0.0.0";
   doc["uptime_sec"] = (unsigned long)(millis() / 1000UL);
 
-  JsonObject pins = doc["pin_config"].to<JsonObject>();
-  pins["dht22_gpio"] = PIN_DHT22;
-  pins["pir_gpio"] = PIN_PIR_MOTION;
-  pins["ldr_gpio"] = LDR_MODE_IS_ANALOG ? PIN_LDR_ANALOG : PIN_LDR_DIGITAL;
-  pins["sound_gpio"] = SOUND_MODE_IS_ANALOG ? PIN_SOUND_ANALOG : PIN_SOUND_DIGITAL;
-  pins["current_gpio"] = PIN_CURRENT_ANALOG;
+  String payload;
+  serializeJson(doc, payload);
 
-  JsonObject diag = doc["diagnostics"].to<JsonObject>();
-  diag["free_heap_bytes"] = ESP.getFreeHeap();
-  diag["adc1_pins_valid"] = true;
+  // Always emit single-line JSON on USB Serial so scripts/usb_bridge.py ingests in <10ms
+  Serial.println(payload);
 
-  JsonObject sensors = doc["sensors"].to<JsonObject>();
-
-  // DHT22
-  JsonObject jDht = sensors["dht22"].to<JsonObject>();
-  if (dhtOk) {
-    jDht["status"] = "OK";
-    jDht["temperature_c"] = serialized(String(tempC, 2));
-    jDht["humidity_pct"] = serialized(String(humPct, 2));
-  } else {
-    jDht["status"] = "DISCONNECTED_OR_NAN";
-    jDht["temperature_c"] = nullptr;
-    jDht["humidity_pct"] = nullptr;
-  }
-
-  // LDR
-  JsonObject jLdr = sensors["ldr"].to<JsonObject>();
-  jLdr["mode"] = LDR_MODE_IS_ANALOG ? "ANALOG" : "DIGITAL";
-  jLdr["raw_adc"] = ldrRaw;
-  jLdr["voltage_mv"] = serialized(String(ldrMv, 1));
-  jLdr["digital_state"] = ldrDig;
-  if (estLux >= 0.0f) jLdr["estimated_lux"] = serialized(String(estLux, 1));
-
-  // Sound
-  JsonObject jSnd = sensors["sound"].to<JsonObject>();
-  jSnd["mode"] = SOUND_MODE_IS_ANALOG ? "ANALOG" : "DIGITAL";
-  jSnd["raw_adc"] = soundRaw;
-  jSnd["peak_to_peak_mv"] = serialized(String(soundMv, 1));
-  jSnd["digital_state"] = soundDig;
-  if (estDb >= 0.0f) jSnd["estimated_db"] = serialized(String(estDb, 1));
-
-  // PIR
-  JsonObject jPir = sensors["pir"].to<JsonObject>();
-  jPir["motion_detected"] = motionDetected;
-  jPir["raw_state"] = pirRaw;
-
-  // Current
-  JsonObject jCurr = sensors["current"].to<JsonObject>();
-  jCurr["model"] = CURRENT_SENSOR_MODEL;
-  jCurr["raw_adc"] = currRaw;
-  jCurr["voltage_mv"] = serialized(String(currMv, 1));
-  jCurr["current_a"] = (currStatus == "OK") ? serialized(String(currA, 4)) : nullptr;
-  jCurr["zero_offset_mv"] = serialized(String(calibratedZeroMv, 2));
-  jCurr["sensor_status"] = currStatus;
-
-  String jsonBody;
-  serializeJson(doc, jsonBody);
-
-  Serial.print("[TELEMETRY] ");
-  Serial.println(jsonBody);
-
-  // 7. POST to Python FastAPI Backend
+  // 5. Fast HTTP POST over Wi-Fi with Keep-Alive & X-API-Key
   if (WiFi.status() == WL_CONNECTED) {
-    HTTPClient http;
-    http.setTimeout(HTTP_TIMEOUT_MS);
-    http.begin(API_TELEMETRY_URL);
+    String url = String(API_TELEMETRY_URL);
+    if (!httpInitialized) {
+      if (url.startsWith("https://")) {
+        http.begin(secureClient, url);
+      } else {
+        http.begin(plainClient, url);
+      }
+      httpInitialized = true;
+    }
     http.addHeader("Content-Type", "application/json");
     http.addHeader("X-API-Key", DEVICE_API_KEY);
 
-    int httpCode = http.POST(jsonBody);
-    String resp = http.getString();
-    Serial.printf("[HTTP] POST %d -> %s\n", httpCode, resp.c_str());
-    http.end();
-  } else {
-    Serial.println("[HTTP] Skipped POST: Wi-Fi disconnected.");
+    int code = http.POST(payload);
+    if (code <= 0) {
+      Serial.printf("[HTTP] Error: %s\n", http.errorToString(code).c_str());
+      http.end();
+      httpInitialized = false;
+    }
   }
 }

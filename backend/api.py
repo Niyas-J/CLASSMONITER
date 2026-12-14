@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -32,10 +32,12 @@ from backend.schemas import (
     ClassroomUpdateRequest,
     DemoScenarioRequest,
     DeviceRegisterRequest,
+    FlatTelemetryPayload,
     HeartbeatPayload,
     ModeUpdateRequest,
     SystemTariffRequest,
     TelemetryPayload,
+    normalize_flat_payload,
 )
 from backend.services.alerts import check_offline_devices
 from backend.services.anomaly_detection import retrain_and_score_history
@@ -151,8 +153,21 @@ def health_check(db: Session = Depends(get_db)):
 
 
 @app.post("/api/v1/telemetry", dependencies=[Depends(_verify_api_key)])
-def ingest_live_telemetry(payload: TelemetryPayload, db: Session = Depends(get_db)):
-    """Receive real JSON telemetry from physical ESP32 over Wi-Fi. Always stored as LIVE."""
+def ingest_live_telemetry(raw_body: dict = Body(...), db: Session = Depends(get_db)):
+    """Receive real JSON telemetry (canonical nested or flat ESP32 format). Always stored as LIVE."""
+    if "sensors" in raw_body:
+        payload = TelemetryPayload.model_validate(raw_body)
+    else:
+        flat = FlatTelemetryPayload.model_validate(raw_body)
+        payload = normalize_flat_payload(flat)
+
+    # Auto-activate LIVE mode in dashboard when physical hardware sends telemetry
+    mode_row = db.query(SystemSetting).filter(SystemSetting.setting_key == "app_mode").first()
+    if mode_row and mode_row.setting_value != "LIVE":
+        mode_row.setting_value = "LIVE"
+    elif not mode_row:
+        db.add(SystemSetting(setting_key="app_mode", setting_value="LIVE"))
+
     return process_telemetry(db, payload, mode="LIVE", commit_each=False)
 
 

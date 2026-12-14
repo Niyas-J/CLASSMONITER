@@ -13,3 +13,5 @@ tests/
 docs/
 firmware/
 database/
+scripts/
+start_all.bat

@@ -95,6 +95,101 @@ class TelemetryPayload(BaseModel):
     sensors: SensorBundle
 
 
+class FlatTelemetryPayload(BaseModel):
+    """Flat JSON format sent by compact ESP32 sketches or USB serial bridge."""
+
+    device_id: str = Field(default="ESP32_CLASSROOM_01", min_length=2, max_length=64)
+    classroom_code: str = Field(default="CR-101", min_length=2, max_length=32)
+    mode: str | None = "LIVE"
+    temperature_c: float | None = None
+    humidity_percent: float | None = None
+    humidity_pct: float | None = None
+    lm393_digital: int | None = None
+    ldr_raw: int | None = None
+    sound_raw: int | None = None
+    pir_motion: bool | None = None
+    acs712_adc_raw: int | None = None
+    acs712_output_voltage: float | None = None
+    current_a: float | None = None
+    current_zero_offset_v: float = Field(default=2.50, ge=0.5, le=4.5)
+    current_sensitivity_v_per_a: float = Field(default=0.185, gt=0.01, le=1.0)
+    wifi_ssid: str | None = None
+    wifi_rssi: int | None = None
+    ip_address: str | None = None
+    uptime_sec: int = 0
+    recorded_at: datetime | None = None
+
+
+def normalize_flat_payload(flat: FlatTelemetryPayload) -> TelemetryPayload:
+    """Convert a flat ESP32 JSON payload into the canonical TelemetryPayload."""
+    hum = flat.humidity_percent if flat.humidity_percent is not None else flat.humidity_pct
+    dht_ok = flat.temperature_c is not None and hum is not None
+
+    # Compute calibrated ACS712 current (A) from reconstructed 5V sensor output if current_a omitted
+    computed_current_a = flat.current_a
+    curr_status = "OK"
+    if computed_current_a is None:
+        if flat.acs712_output_voltage is not None:
+            delta_v = abs(float(flat.acs712_output_voltage) - float(flat.current_zero_offset_v))
+            raw_a = delta_v / float(flat.current_sensitivity_v_per_a)
+            computed_current_a = 0.0 if raw_a < 0.04 else round(raw_a, 4)
+        else:
+            curr_status = "NOT_CONNECTED"
+
+    # Map LM393 digital comparator (and/or optional analog LDR/Sound/PIR)
+    if flat.ldr_raw is not None:
+        ldr_payload = LDRPayload(mode="ANALOG", raw_adc=flat.ldr_raw)
+    elif flat.lm393_digital is not None:
+        ldr_payload = LDRPayload(mode="DIGITAL", digital_state=bool(flat.lm393_digital))
+    else:
+        ldr_payload = LDRPayload(mode="ANALOG", raw_adc=None)
+
+    if flat.sound_raw is not None:
+        sound_payload = SoundPayload(mode="ANALOG", raw_adc=flat.sound_raw)
+    elif flat.lm393_digital is not None:
+        sound_payload = SoundPayload(mode="DIGITAL", digital_state=bool(flat.lm393_digital))
+    else:
+        sound_payload = SoundPayload(mode="ANALOG", raw_adc=None)
+
+    motion_bool = bool(flat.pir_motion) if flat.pir_motion is not None else bool(flat.lm393_digital)
+
+    return TelemetryPayload(
+        device_id=flat.device_id,
+        classroom_code=flat.classroom_code,
+        board_type="ESP32-DevKit-V1",
+        firmware_version="1.1.0-fast",
+        wifi_ssid=flat.wifi_ssid,
+        wifi_rssi=flat.wifi_rssi,
+        ip_address=flat.ip_address,
+        uptime_sec=flat.uptime_sec,
+        recorded_at=flat.recorded_at,
+        pin_config={"dht11_gpio": 4, "lm393_gpio": 27, "acs712_gpio": 34},
+        diagnostics={"source": "flat_esp32_payload", "lm393_digital": flat.lm393_digital},
+        sensors=SensorBundle(
+            dht22=DHT22Payload(
+                status="OK" if dht_ok else "DISCONNECTED_OR_NAN",
+                temperature_c=flat.temperature_c,
+                humidity_pct=hum,
+            ),
+            ldr=ldr_payload,
+            sound=sound_payload,
+            pir=PIRPayload(motion_detected=motion_bool, raw_state=1 if motion_bool else 0),
+            current=CurrentSensorPayload(
+                model="ACS712_5A",
+                raw_adc=flat.acs712_adc_raw,
+                voltage_mv=(
+                    round(float(flat.acs712_output_voltage) * 1000.0, 1)
+                    if flat.acs712_output_voltage is not None
+                    else None
+                ),
+                current_a=computed_current_a,
+                zero_offset_mv=round(float(flat.current_zero_offset_v) * 1000.0, 1),
+                sensor_status=curr_status,
+            ),
+        ),
+    )
+
+
 class HeartbeatPayload(BaseModel):
     """Lightweight connectivity heartbeat from ESP32."""
 

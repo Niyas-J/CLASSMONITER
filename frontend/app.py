@@ -86,7 +86,7 @@ def main() -> None:
         if unread > 0:
             st.warning(f"{unread} unread alert(s)")
 
-        auto_refresh = st.checkbox("Auto-refresh (5s)", value=False)
+        auto_refresh = st.checkbox("Auto-refresh (2s)", value=(mode == "LIVE"))
         if st.button("Refresh", width="stretch"):
             st.rerun()
 
@@ -119,7 +119,7 @@ def main() -> None:
         st.error(f"Backend API communication error: {exc}")
 
     if auto_refresh:
-        time.sleep(5)
+        time.sleep(2)
         st.rerun()
 
 
