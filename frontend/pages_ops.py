@@ -1,4 +1,4 @@
-"""Streamlit dashboard views for Pages 7–11:
+"""Streamlit dashboard views for Pages 7–11 (Apple iOS clean UI):
 7. Smart Recommendations
 8. Alerts & Notifications
 9. Historical Reports
@@ -13,7 +13,7 @@ import plotly.express as px
 import streamlit as st
 
 from frontend.api_client import api_delete, api_get, api_post, api_put
-from frontend.styles import kpi_card, status_pill, style_plotly
+from frontend.styles import kpi_card, page_header, status_pill, style_plotly
 
 
 def _fmt_ts(ts: str | None) -> str:
@@ -27,7 +27,7 @@ def _fmt_ts(ts: str | None) -> str:
 # ==============================================================================
 
 def render_recommendations(mode: str, classroom_code: str) -> None:
-    st.markdown("### Smart Energy & Comfort Recommendations")
+    page_header("Smart Recommendations", "Sensor-backed and AI-derived actions to improve comfort and reduce energy waste")
     show_dismissed = st.checkbox("Include dismissed recommendations", value=False)
     resp = api_get(
         "/api/v1/recommendations",
@@ -41,36 +41,35 @@ def render_recommendations(mode: str, classroom_code: str) -> None:
 
     for r in recs:
         tone = "red" if r["priority"] == "HIGH" else ("amber" if r["priority"] == "MEDIUM" else "blue")
-        with st.container():
-            col_main, col_btn = st.columns([5, 1])
-            with col_main:
-                st.markdown(
-                    f"""
-                    <div class="sc-card">
-                        <div style="display:flex;justify-content:space-between;align-items:center;">
-                            <div>
-                                {status_pill(r['priority'], tone)}
-                                {status_pill(r['category'], 'violet')}
-                                <b style="margin-left:8px;font-size:1.0rem;">{r['title']}</b>
-                            </div>
-                            <span class="mono" style="font-size:0.76rem;color:#94A3B8;">{r['rule_code']}</span>
+        col_main, col_btn = st.columns([5, 1])
+        with col_main:
+            st.markdown(
+                f"""
+                <div class="sc-card">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                        <div>
+                            {status_pill(r['priority'], tone)}
+                            {status_pill(r['category'], 'violet')}
+                            <b style="margin-left:8px;font-size:1.0rem;color:#1D1D1F;">{r['title']}</b>
                         </div>
-                        <p style="margin:10px 0 6px 0;color:#E2E8F0;">{r['description']}</p>
-                        <div class="sc-card-sub">
-                            <b>Sensor Evidence:</b> <span class="mono">{r['evidence_summary']}</span><br/>
-                            <b>Impact:</b> {r.get('estimated_impact') or '—'} · <b>Updated:</b> {_fmt_ts(r['updated_at'])}
-                        </div>
+                        <span class="mono" style="font-size:0.76rem;color:#6E6E73;">{r['rule_code']}</span>
                     </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
-            with col_btn:
-                if not r["is_dismissed"]:
-                    if st.button("Dismiss", key=f"dismiss_rec_{r['id']}"):
-                        api_post(f"/api/v1/recommendations/{r['id']}/dismiss")
-                        st.rerun()
-                else:
-                    st.caption("Dismissed")
+                    <p style="margin:10px 0 6px 0;color:#1D1D1F;">{r['description']}</p>
+                    <div class="sc-card-sub">
+                        <b>Evidence:</b> <span class="mono">{r['evidence_summary']}</span><br/>
+                        <b>Impact:</b> {r.get('estimated_impact') or '—'} · <b>Updated:</b> {_fmt_ts(r['updated_at'])}
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with col_btn:
+            if not r["is_dismissed"]:
+                if st.button("Dismiss", key=f"dismiss_rec_{r['id']}", width="stretch"):
+                    api_post(f"/api/v1/recommendations/{r['id']}/dismiss")
+                    st.rerun()
+            else:
+                st.caption("Dismissed")
 
 
 # ==============================================================================
@@ -78,7 +77,7 @@ def render_recommendations(mode: str, classroom_code: str) -> None:
 # ==============================================================================
 
 def render_alerts(mode: str) -> None:
-    st.markdown("### Real-Time Alerts & Notification Center")
+    page_header("Alerts & Notifications", "Real-time environmental, occupancy, energy, hardware, and AI alerts")
     col_f1, col_f2, col_f3 = st.columns([1.2, 1.2, 1.0])
     with col_f1:
         category = st.selectbox(
@@ -88,7 +87,7 @@ def render_alerts(mode: str) -> None:
     with col_f2:
         include_resolved = st.checkbox("Show resolved alerts", value=True)
     with col_f3:
-        if st.button("Mark All as Read", use_container_width=True):
+        if st.button("Mark All as Read", width="stretch"):
             api_post("/api/v1/alerts/mark-all-read", params={"mode": mode})
             st.rerun()
 
@@ -105,8 +104,8 @@ def render_alerts(mode: str) -> None:
 
     for a in alerts:
         sev_tone = "red" if a["severity"] == "CRITICAL" else ("amber" if a["severity"] == "WARNING" else "blue")
-        read_badge = status_pill("READ", "slate") if a["is_read"] else status_pill("UNREAD", "cyan" if False else "blue")
-        res_badge = status_pill("RESOLVED", "green") if a["is_resolved"] else status_pill("OPEN", "red")
+        read_badge = status_pill("Read", "slate") if a["is_read"] else status_pill("Unread", "blue")
+        res_badge = status_pill("Resolved", "green") if a["is_resolved"] else status_pill("Open", "red")
 
         c_info, c_act = st.columns([4.5, 1.3])
         with c_info:
@@ -118,11 +117,11 @@ def render_alerts(mode: str) -> None:
                             {status_pill(a['severity'], sev_tone)}
                             {status_pill(a['category'], 'violet')}
                             {read_badge} {res_badge}
-                            <b style="margin-left:8px;">{a['title']}</b>
+                            <b style="margin-left:8px;color:#1D1D1F;">{a['title']}</b>
                         </div>
-                        <span class="mono" style="font-size:0.76rem;color:#94A3B8;">{_fmt_ts(a['created_at'])}</span>
+                        <span class="mono" style="font-size:0.76rem;color:#6E6E73;">{_fmt_ts(a['created_at'])}</span>
                     </div>
-                    <p style="margin:8px 0 4px 0;color:#E2E8F0;">{a['description']}</p>
+                    <p style="margin:8px 0 4px 0;color:#1D1D1F;">{a['description']}</p>
                     <div class="sc-card-sub"><b>Suggested Action:</b> {a['suggested_action']}</div>
                 </div>
                 """,
@@ -130,15 +129,15 @@ def render_alerts(mode: str) -> None:
             )
         with c_act:
             if not a["is_read"]:
-                if st.button("Mark Read", key=f"read_{a['id']}", use_container_width=True):
+                if st.button("Mark Read", key=f"read_{a['id']}", width="stretch"):
                     api_post(f"/api/v1/alerts/{a['id']}/read", params={"is_read": True})
                     st.rerun()
             else:
-                if st.button("Mark Unread", key=f"unread_{a['id']}", use_container_width=True):
+                if st.button("Mark Unread", key=f"unread_{a['id']}", width="stretch"):
                     api_post(f"/api/v1/alerts/{a['id']}/read", params={"is_read": False})
                     st.rerun()
             if not a["is_resolved"]:
-                if st.button("Resolve", key=f"res_{a['id']}", type="primary", use_container_width=True):
+                if st.button("Resolve", key=f"res_{a['id']}", type="primary", width="stretch"):
                     api_post(f"/api/v1/alerts/{a['id']}/resolve")
                     st.rerun()
 
@@ -148,7 +147,7 @@ def render_alerts(mode: str) -> None:
 # ==============================================================================
 
 def render_reports(mode: str, classroom_code: str) -> None:
-    st.markdown("### Historical Analytics & Reports")
+    page_header("Historical Reports", "Filter, inspect, and export historical environmental, occupancy, and energy logs")
     range_choice = st.selectbox(
         "Time Window",
         ["Last Hour", "Today", "Last 7 Days", "Last 30 Days", "Custom Date Range"],
@@ -216,17 +215,20 @@ def render_reports(mode: str, classroom_code: str) -> None:
     with tab1:
         fig_th = px.line(
             df, x="recorded_at", y=["temperature_c", "humidity_pct"],
-            color_discrete_map={"temperature_c": "#38BDF8", "humidity_pct": "#22D3EE"},
+            color_discrete_map={"temperature_c": "#007AFF", "humidity_pct": "#32ADE6"},
         )
         style_plotly(fig_th, height=340, y_title="Value")
-        st.plotly_chart(fig_th, use_container_width=True)
+        st.plotly_chart(fig_th, width="stretch")
 
     with tab2:
         y_light = "estimated_lux" if df["estimated_lux"].notna().any() else "ldr_raw"
         y_sound = "estimated_db" if df["estimated_db"].notna().any() else "sound_raw"
-        fig_ln = px.line(df, x="recorded_at", y=[y_light, y_sound])
+        fig_ln = px.line(
+            df, x="recorded_at", y=[y_light, y_sound],
+            color_discrete_sequence=["#FF9500", "#5856D6"],
+        )
         style_plotly(fig_ln, height=340, y_title="Level")
-        st.plotly_chart(fig_ln, use_container_width=True)
+        st.plotly_chart(fig_ln, width="stretch")
 
     with tab3:
         e_series = energy_resp.get("series", [])
@@ -236,23 +238,27 @@ def render_reports(mode: str, classroom_code: str) -> None:
             fig_e = px.scatter(
                 edf, x="recorded_at", y="power_w", color="ai_status",
                 color_discrete_map={
-                    "NORMAL": "#38BDF8",
-                    "ANOMALY": "#F43F5E",
-                    "INSUFFICIENT_DATA": "#94A3B8",
-                    "SKIPPED_INVALID": "#F59E0B",
+                    "NORMAL": "#007AFF",
+                    "ANOMALY": "#FF3B30",
+                    "INSUFFICIENT_DATA": "#8E8E93",
+                    "SKIPPED_INVALID": "#FF9500",
                 },
             )
             style_plotly(fig_e, height=340, y_title="Power (W)")
-            st.plotly_chart(fig_e, use_container_width=True)
+            st.plotly_chart(fig_e, width="stretch")
             anom_only = edf[edf["is_anomaly"] == True]
             if not anom_only.empty:
                 st.markdown("#### Historical AI Anomalies in Range")
-                st.dataframe(anom_only[["recorded_at", "power_w", "current_a", "anomaly_score", "anomaly_reason"]], use_container_width=True, hide_index=True)
+                st.dataframe(
+                    anom_only[["recorded_at", "power_w", "current_a", "anomaly_score", "anomaly_reason"]],
+                    width="stretch",
+                    hide_index=True,
+                )
 
     with tab4:
         occ_hist = occ_resp.get("history", [])
         if occ_hist:
-            st.dataframe(pd.DataFrame(occ_hist), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(occ_hist), width="stretch", hide_index=True)
 
 
 # ==============================================================================
@@ -260,9 +266,8 @@ def render_reports(mode: str, classroom_code: str) -> None:
 # ==============================================================================
 
 def render_hardware(mode: str) -> None:
-    st.markdown("### Hardware Connection Status & Setup Guide")
+    page_header("Hardware Status & Setup Guide", "ESP32 connection diagnostics, sensor health basis, GPIO pinout, and firmware")
 
-    # Always inspect LIVE hardware nodes separately so demo mode never hides real hardware state
     live_devs = api_get("/api/v1/devices", {"mode": "LIVE"}).get("devices", [])
     demo_devs = api_get("/api/v1/devices", {"mode": "DEMO"}).get("devices", []) if mode == "DEMO" else []
     health = api_get("/api/v1/health")
@@ -276,7 +281,7 @@ def render_hardware(mode: str) -> None:
     c1, c2, c3 = st.columns(3)
     with c1:
         api_ok = health.get("status") == "ok"
-        kpi_card("Backend REST API", "ONLINE" if api_ok else "DEGRADED", f"DB: {health.get('database', '—')}", status_pill("HTTP READY" if api_ok else "CHECK DB", "green" if api_ok else "red"))
+        kpi_card("Backend REST API", "Online" if api_ok else "Degraded", f"DB: {health.get('database', '—')}", status_pill("HTTP Ready" if api_ok else "Check DB", "green" if api_ok else "red"))
 
     primary = live_devs[0] if live_devs else None
     with c2:
@@ -288,7 +293,7 @@ def render_hardware(mode: str) -> None:
     with c3:
         last_tx = _fmt_ts(primary.get("last_telemetry_at")) if primary else "—"
         ip_addr = primary.get("ip_address") or "—" if primary else "—"
-        kpi_card("Last Hardware Transmission", last_tx, f"Device IP: {ip_addr}", status_pill("TELEMETRY", "blue"))
+        kpi_card("Last Transmission", last_tx, f"Device IP: {ip_addr}", status_pill("Telemetry", "blue"))
 
     if primary:
         st.markdown("#### Individual Sensor Diagnostics (Physical LIVE Node)")
@@ -324,7 +329,7 @@ def render_hardware(mode: str) -> None:
                 "Default GPIO": "GPIO 32 (ADC1) / I2C 21,22",
             },
         ]
-        st.dataframe(pd.DataFrame(diag_rows), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(diag_rows), width="stretch", hide_index=True)
 
     if mode == "DEMO" and demo_devs:
         st.caption(f"DEMO simulated device active: `{demo_devs[0]['device_id']}` (strictly separate from LIVE hardware above).")
@@ -341,7 +346,7 @@ def render_hardware(mode: str) -> None:
             {"Component": "Current Sensor", "Pin / Interface": "GPIO 32 (ADC1_CH4) or I2C (21/22)", "Notes": "Use 10k/20k divider for 5V ACS712; NEVER wire ESP32 directly to AC mains"},
         ]
     )
-    st.dataframe(pin_table, use_container_width=True, hide_index=True)
+    st.dataframe(pin_table, width="stretch", hide_index=True)
 
     st.markdown("#### Required Arduino Libraries & Firmware Files")
     st.markdown(
@@ -383,11 +388,10 @@ def render_hardware(mode: str) -> None:
 # ==============================================================================
 
 def render_settings(mode: str, classroom_code: str) -> None:
-    st.markdown("### System Settings & Demonstration Controls")
+    page_header("System Settings", "Operating mode switch, demonstration scenarios, and classroom comfort/electrical parameters")
     settings_resp = api_get("/api/v1/settings", {"classroom_code": classroom_code})
     c_cfg = settings_resp["classroom"]
 
-    # Mode Switching
     st.markdown("#### Operating Mode (Strict Isolation)")
     col_m1, col_m2 = st.columns([2, 1])
     with col_m1:
@@ -399,46 +403,45 @@ def render_settings(mode: str, classroom_code: str) -> None:
             help="LIVE displays only real ESP32 hardware telemetry. DEMO runs isolated simulation scenarios.",
         )
     with col_m2:
-        if st.button("Apply Mode", type="primary", use_container_width=True):
+        if st.button("Apply Mode", type="primary", width="stretch"):
             api_post("/api/v1/settings/mode", {"mode": new_mode})
             st.success(f"Switched active mode to {new_mode}")
             st.rerun()
 
-    # DEMO Scenario Generator (only shown when in DEMO mode)
     if mode == "DEMO":
         st.markdown("---")
         st.markdown("#### DEMO / Simulation Scenario Controls")
         st.caption("All generated events are tagged `mode='DEMO'` and never touch LIVE hardware tables.")
         d1, d2, d3, d4 = st.columns(4)
         with d1:
-            if st.button("Seed 48-Point Baseline", use_container_width=True):
+            if st.button("Seed 48-Point Baseline", width="stretch"):
                 res = api_post("/api/v1/demo/seed", params={"classroom_code": classroom_code, "count": 48})
                 st.success(f"Created {res['created_records']} baseline points.")
                 st.rerun()
         with d2:
-            if st.button("Simulate Normal Class", use_container_width=True):
+            if st.button("Simulate Normal Class", width="stretch"):
                 api_post("/api/v1/demo/trigger", {"classroom_code": classroom_code, "scenario": "normal_occupied", "ticks": 1})
                 st.rerun()
         with d3:
-            if st.button("Simulate Empty + Power Waste", use_container_width=True):
+            if st.button("Simulate Empty + Power Waste", width="stretch"):
                 api_post("/api/v1/demo/trigger", {"classroom_code": classroom_code, "scenario": "empty_waste", "ticks": 1})
                 st.rerun()
         with d4:
-            if st.button("Simulate AI Power Spike", use_container_width=True):
+            if st.button("Simulate AI Power Spike", width="stretch"):
                 api_post("/api/v1/demo/trigger", {"classroom_code": classroom_code, "scenario": "energy_spike_anomaly", "ticks": 1})
                 st.rerun()
 
         d5, d6, d7 = st.columns(3)
         with d5:
-            if st.button("Simulate Hot / Humid / Loud", use_container_width=True):
+            if st.button("Simulate Hot / Humid / Loud", width="stretch"):
                 api_post("/api/v1/demo/trigger", {"classroom_code": classroom_code, "scenario": "hot_humid_noisy", "ticks": 1})
                 st.rerun()
         with d6:
-            if st.button("Simulate Sensor Disconnect", use_container_width=True):
+            if st.button("Simulate Sensor Disconnect", width="stretch"):
                 api_post("/api/v1/demo/trigger", {"classroom_code": classroom_code, "scenario": "sensor_disconnect", "ticks": 1})
                 st.rerun()
         with d7:
-            if st.button("Reset All DEMO Data", use_container_width=True):
+            if st.button("Reset All DEMO Data", width="stretch"):
                 api_delete("/api/v1/demo/reset")
                 st.warning("All DEMO records cleared.")
                 st.rerun()
@@ -486,4 +489,4 @@ def render_settings(mode: str, classroom_code: str) -> None:
 
     st.markdown("#### Supported Current Sensor Calibration Reference")
     specs_df = pd.DataFrame(list(settings_resp["current_sensor_models"].values()))
-    st.dataframe(specs_df, use_container_width=True, hide_index=True)
+    st.dataframe(specs_df, width="stretch", hide_index=True)

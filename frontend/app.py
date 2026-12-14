@@ -1,4 +1,4 @@
-"""Main Streamlit Dashboard Entry Point."""
+"""Main Streamlit Dashboard Entry Point (Apple iOS Clean UI)."""
 
 import time
 import streamlit as st
@@ -23,8 +23,8 @@ from frontend.styles import inject_theme, render_mode_banner, status_pill
 
 
 st.set_page_config(
-    page_title="Smart Classroom AI — Comfort & Energy Monitor",
-    page_icon="🏫",
+    page_title="Smart Classroom — Comfort & Energy",
+    page_icon="",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -47,7 +47,6 @@ NAV_ITEMS = [
 
 
 def main() -> None:
-    # Fetch system health and active mode from FastAPI backend
     try:
         health = api_get("/api/v1/health")
         mode = health.get("active_mode", "DEMO")
@@ -63,34 +62,44 @@ def main() -> None:
     classrooms = [c["classroom_code"] for c in summary.get("classrooms", [])] or ["CR-101"]
 
     with st.sidebar:
-        st.markdown("## Smart Classroom AI")
-        st.caption("Comfort & Energy Optimization Platform")
+        st.markdown(
+            """
+            <div style="padding: 4px 0 8px 0;">
+                <div style="font-size:1.18rem;font-weight:700;letter-spacing:-0.02em;color:#1D1D1F;">
+                    Smart Classroom
+                </div>
+                <div style="font-size:0.8rem;color:#6E6E73;">
+                    Comfort & Energy Intelligence
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
         mode_tone = "green" if mode == "LIVE" else "amber"
         st.markdown(
-            f"Active Mode: {status_pill(mode + ' MODE', mode_tone)}",
+            f'<div style="margin-bottom:10px;">{status_pill(mode + " MODE", mode_tone)}</div>',
             unsafe_allow_html=True,
         )
-        st.markdown("---")
 
-        selected_classroom = st.selectbox("Classroom Node", classrooms, index=0)
+        selected_classroom = st.selectbox("Classroom", classrooms, index=0)
+        st.markdown("<div style='height:4px'></div>", unsafe_allow_html=True)
         selected_page = st.radio("Navigation", NAV_ITEMS, index=0, label_visibility="collapsed")
 
         st.markdown("---")
         unread = summary.get("unread_alerts_count", 0)
         if unread > 0:
-            st.warning(f"{unread} unread alert(s) in Notification Center")
+            st.warning(f"{unread} unread alert(s)")
 
-        auto_refresh = st.checkbox("Auto-refresh live data (5s)", value=False)
-        if st.button("Refresh Now", use_container_width=True):
+        auto_refresh = st.checkbox("Auto-refresh (5s)", value=False)
+        if st.button("Refresh", width="stretch"):
             st.rerun()
 
-    # Live toast notification for unread alerts
     if "last_toasted_unread" not in st.session_state:
         st.session_state["last_toasted_unread"] = 0
     unread_now = summary.get("unread_alerts_count", 0)
     if unread_now > st.session_state["last_toasted_unread"]:
-        st.toast(f"New classroom alert detected ({unread_now} unread)", icon="🔔")
+        st.toast(f"New classroom alert ({unread_now} unread)")
     st.session_state["last_toasted_unread"] = unread_now
 
     render_mode_banner(

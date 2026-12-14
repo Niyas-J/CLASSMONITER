@@ -146,27 +146,29 @@ def evaluate_energy_anomaly(
         )
 
     feature_cols = ["power_w", "current_a", "is_occupied", "hour_of_day", "rolling_mean_power", "power_delta"]
-    train_df = df.iloc[:-1] if len(df) > min_samples else df
-    X_train = train_df[feature_cols].to_numpy(dtype=float)
-    X_eval = df.iloc[[-1]][feature_cols].to_numpy(dtype=float)
+    X_all = df[feature_cols].to_numpy(dtype=float)
 
     scaler = StandardScaler()
-    X_train_scaled = scaler.fit_transform(X_train)
-    X_eval_scaled = scaler.transform(X_eval)
+    X_scaled = scaler.fit_transform(X_all)
 
     model = IsolationForest(
         n_estimators=100,
         contamination=min(max(float(contamination), 0.01), 0.25),
         random_state=42,
     )
-    model.fit(X_train_scaled)
+    preds = model.fit_predict(X_scaled)
+    scores = model.decision_function(X_scaled)
 
-    pred = int(model.predict(X_eval_scaled)[0])  # -1 = anomaly, 1 = normal
-    score = float(model.decision_function(X_eval_scaled)[0])  # lower = more anomalous
+    matches = df.index[df["id"] == current_row.id].tolist()
+    eval_idx = matches[0] if matches else (len(df) - 1)
+
+    pred = int(preds[eval_idx])  # -1 = anomaly, 1 = normal
+    score = float(scores[eval_idx])  # lower = more anomalous
+    baseline_df = df.drop(index=eval_idx) if len(df) > 1 else df
 
     is_anomaly = pred == -1
     if is_anomaly:
-        reason = _explain_anomaly(classroom, df.iloc[-1], train_df)
+        reason = _explain_anomaly(classroom, df.iloc[eval_idx], baseline_df)
         current_row.ai_status = "ANOMALY"
         current_row.is_anomaly = True
         current_row.anomaly_score = round(score, 6)

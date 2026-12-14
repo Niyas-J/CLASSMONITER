@@ -782,7 +782,7 @@ def trigger_demo_scenario(req: DemoScenarioRequest, db: Session = Depends(get_db
     results = []
     base_time = datetime.utcnow()
     for i in range(req.ticks):
-        ts = base_time + timedelta(seconds=i * 5)
+        ts = base_time - timedelta(seconds=(req.ticks - 1 - i) * 5)
         payload = build_demo_payload(classroom, req.scenario, ts)
         res = process_telemetry(db, payload, mode="DEMO", commit_each=False)
         results.append(res)
