@@ -15,8 +15,11 @@ venv/
 *.sqlite
 *.sqlite3
 
-# IDE / OS
+# IDE / OS / Deploy
 .vscode/
 .idea/
+.vercel/
 Thumbs.db
 .DS_Store
+
+.vercel

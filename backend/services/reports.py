@@ -3,7 +3,6 @@
 from datetime import datetime, timedelta
 import io
 import pandas as pd
-import pymupdf
 from sqlalchemy.orm import Session
 
 from backend.models import Alert, Classroom, Device, EnergyConsumption, Recommendation, SensorReading
@@ -143,6 +142,8 @@ def export_report_csv(report_data: dict) -> bytes:
 
 def export_report_pdf(report_data: dict) -> bytes:
     """Generate a clean branded PDF report using PyMuPDF."""
+    import pymupdf
+
     doc = pymupdf.open()
     page = doc.new_page(width=595, height=842)  # A4 portrait
     y = 48

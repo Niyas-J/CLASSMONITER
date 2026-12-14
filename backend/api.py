@@ -4,10 +4,12 @@ import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 import logging
+import os
+from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -74,11 +76,20 @@ async def _watchdog_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Initialize schema/seed on startup and launch background watchdog."""
+    """Initialize schema/seed on startup and launch background watchdog (non-serverless)."""
     try:
         ensure_tables_and_seed()
+        if os.getenv("VERCEL") == "1":
+            with get_db_session() as db:
+                if get_system_setting(db, "app_mode", "DEMO").upper() == "DEMO":
+                    c = db.query(Classroom).filter(Classroom.code == "CR-101").first()
+                    if c:
+                        seed_demo_baseline(db, c, process_telemetry, count=48)
     except Exception as exc:
         logger.error("Startup DB initialization failed: %s", exc)
+    if os.getenv("VERCEL") == "1":
+        yield
+        return
     task = asyncio.create_task(_watchdog_loop())
     yield
     task.cancel()
@@ -115,8 +126,17 @@ def _resolve_classroom(db: Session, classroom_code: str | None) -> Classroom:
 
 
 # ------------------------------------------------------------------------------
-# Health & ESP32 Hardware Ingestion Endpoints
+# Web UI Root & Health / ESP32 Hardware Ingestion Endpoints
 # ------------------------------------------------------------------------------
+
+@app.get("/", include_in_schema=False)
+def serve_web_dashboard():
+    """Serve lightweight web dashboard when accessed at root (e.g. Vercel deployment)."""
+    index_path = Path(__file__).resolve().parent.parent / "public" / "index.html"
+    if index_path.exists():
+        return FileResponse(index_path)
+    return {"service": "Smart Classroom Monitoring API", "docs": "/docs"}
+
 
 @app.get("/api/v1/health")
 def health_check(db: Session = Depends(get_db)):

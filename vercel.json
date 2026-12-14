@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "backend/api.py": {
+      "maxDuration": 30,
+      "excludeFiles": "{frontend/**,tests/**,docs/**,firmware/**,database/**,*.db,.pytest_cache/**}"
+    }
+  }
+}

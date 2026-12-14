@@ -83,7 +83,7 @@ docker compose up -d
 
 ### 3. Install Python Dependencies
 ```powershell
-pip install -r requirements.txt
+pip install -r requirements-local.txt
 ```
 
 ### 4. Start the Python FastAPI Backend
@@ -111,3 +111,8 @@ pytest -v
 
 ## Database Backup & Recovery
 See [`docs/DATABASE_BACKUP_GUIDE.md`](docs/DATABASE_BACKUP_GUIDE.md) for MySQL `mysqldump`, restore, and Docker volume backup procedures.
+
+## Deploying to Vercel (FastAPI Serverless + Web UI)
+- `api/index.py` wraps the FastAPI backend (`backend/api.py`) for Vercel Python Serverless Functions.
+- `public/index.html` provides the lightweight web dashboard calling `/api/v1/...`.
+- Set `DATABASE_URL` (hosted MySQL) and `ESP32_API_KEY` in Vercel Project Environment Variables for persistent `LIVE` hardware telemetry across serverless invocations.

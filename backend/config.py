@@ -1,6 +1,7 @@
 """Application configuration loaded from environment variables."""
 
 from functools import lru_cache
+import os
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -34,7 +35,17 @@ class Settings(BaseSettings):
 
     @property
     def resolved_database_url(self) -> str:
-        """Return explicit DATABASE_URL or construct the MySQL+PyMySQL URL."""
+        """Return explicit DATABASE_URL, Vercel /tmp fallback, or MySQL+PyMySQL URL."""
+        if os.getenv("VERCEL") == "1":
+            if self.database_url and not self.database_url.startswith("sqlite:///./"):
+                return self.database_url
+            if self.mysql_host not in ("127.0.0.1", "localhost"):
+                return (
+                    f"mysql+pymysql://{self.mysql_user}:{self.mysql_password}"
+                    f"@{self.mysql_host}:{self.mysql_port}/{self.mysql_database}"
+                    "?charset=utf8mb4"
+                )
+            return "sqlite:////tmp/smart_classroom_vercel.db"
         if self.database_url:
             return self.database_url
         return (
