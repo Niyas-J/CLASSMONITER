@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from backend.config import get_settings
 from backend.models import (
+    AnomalyRecord,
     Classroom,
     Device,
     EnergyConsumption,
@@ -71,6 +72,33 @@ def process_telemetry(
 
     classroom = _get_or_create_classroom(db, payload.classroom_code)
     device = _get_or_create_device(db, payload, classroom, mode)
+
+    # Duplicate packet protection (protects against ESP32 HTTP retry duplicates)
+    if payload.recorded_at is not None:
+        dup = (
+            db.query(SensorReading)
+            .filter(
+                SensorReading.device_id == device.device_id,
+                SensorReading.mode == mode,
+                SensorReading.recorded_at == now,
+            )
+            .first()
+        )
+        if dup:
+            return {
+                "status": "duplicate_skipped",
+                "mode": mode,
+                "reading_id": dup.id,
+                "classroom_code": classroom.code,
+                "device_id": device.device_id,
+                "occupancy_status": dup.occupancy_status,
+                "power_w": dup.power_w,
+                "comfort_score": dup.comfort_score,
+                "ai_status": "SKIPPED_DUPLICATE",
+                "is_anomaly": False,
+                "data_quality_status": dup.data_quality_status,
+                "recorded_at": now.isoformat(),
+            }
 
     val = validate_telemetry(payload)
 
@@ -189,6 +217,20 @@ def process_telemetry(
         min_samples=min_samples,
         contamination=contamination,
     )
+    if anomaly_eval.is_anomaly:
+        db.add(
+            AnomalyRecord(
+                classroom_id=classroom.id,
+                energy_id=energy_row.id,
+                detected_at=now,
+                power_w=energy_row.power_w,
+                current_a=energy_row.current_a,
+                is_occupied=energy_row.is_occupied,
+                anomaly_score=anomaly_eval.anomaly_score,
+                reason=anomaly_eval.reason or "Isolation Forest anomaly",
+                mode=mode,
+            )
+        )
 
     evaluate_recommendations(
         db=db,

@@ -304,6 +304,24 @@ class Recommendation(Base):
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class AnomalyRecord(Base):
+    """Dedicated log of AI-detected energy anomalies from Isolation Forest."""
+
+    __tablename__ = "anomaly_records"
+    __table_args__ = (Index("idx_anom_lookup", "classroom_id", "mode", "detected_at"),)
+
+    id = Column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    classroom_id = Column(Integer, ForeignKey("classrooms.id", ondelete="CASCADE"), nullable=False)
+    energy_id = Column(BigInteger().with_variant(Integer, "sqlite"), nullable=True)
+    detected_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    power_w = Column(Float, nullable=True)
+    current_a = Column(Float, nullable=True)
+    is_occupied = Column(Boolean, nullable=False, default=False)
+    anomaly_score = Column(Float, nullable=True)
+    reason = Column(String(500), nullable=False)
+    mode = Column(Enum("LIVE", "DEMO", name="anom_mode_enum"), nullable=False, default="LIVE")
+
+
 class SystemSetting(Base):
     """Persistent system-wide settings such as active mode (LIVE vs DEMO)."""
 

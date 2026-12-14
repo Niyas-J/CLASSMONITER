@@ -15,6 +15,7 @@ from backend.config import get_settings
 from backend.db import check_db_health, ensure_tables_and_seed, get_db, get_db_session
 from backend.models import (
     Alert,
+    AnomalyRecord,
     Classroom,
     Device,
     EnergyConsumption,
@@ -802,6 +803,7 @@ def trigger_demo_scenario(req: DemoScenarioRequest, db: Session = Depends(get_db
 @app.delete("/api/v1/demo/reset")
 def reset_demo_data(db: Session = Depends(get_db)):
     """Clear all DEMO records without affecting any LIVE hardware telemetry."""
+    db.query(AnomalyRecord).filter(AnomalyRecord.mode == "DEMO").delete()
     db.query(EnergyConsumption).filter(EnergyConsumption.mode == "DEMO").delete()
     db.query(SensorReading).filter(SensorReading.mode == "DEMO").delete()
     db.query(OccupancyRecord).filter(OccupancyRecord.mode == "DEMO").delete()

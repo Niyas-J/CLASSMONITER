@@ -1,10 +1,10 @@
-"""Streamlit dashboard views for Pages 1–6 (SMART CLASSROOM INTELLIGENCE):
-1. Dashboard (Executive Command Center)
+"""Dashboard Views 1–6 (Simple, Clean Mini-Project Interface):
+1. Dashboard (Main Overview)
 2. Live Monitoring
-3. Classroom Occupancy
-4. Energy Analytics (+ Energy Efficiency Index & Energy Waste Detection)
-5. AI Anomaly Detection
-6. Comfort Analysis (+ Temp/Humidity correlation & Comfort Trend)
+3. Occupancy
+4. Energy Monitoring
+5. Comfort Analysis
+6. AI Anomaly Detection
 """
 
 import pandas as pd
@@ -13,14 +13,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from frontend.api_client import api_get, api_post
-from frontend.styles import (
-    intelligent_status_pill,
-    kpi_card,
-    page_header,
-    provenance_pill,
-    status_pill,
-    style_plotly,
-)
+from frontend.styles import kpi_card, page_header, status_pill, style_plotly
 
 
 def _fmt_ts(ts: str | None) -> str:
@@ -29,289 +22,285 @@ def _fmt_ts(ts: str | None) -> str:
     return ts.replace("T", " ")[:19] + " UTC"
 
 
-def _sensor_card_html(
-    title: str,
-    value_str: str,
-    prev_str: str,
-    badge_text: str,
-    badge_tone: str,
-    ts_str: str,
-    prov_html: str = "",
-    extra_note: str = "",
-) -> str:
-    return f"""
-    <div class="sc-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span class="sc-card-label">{title}</span>
-            <div>{prov_html} {status_pill(badge_text, badge_tone)}</div>
-        </div>
-        <div class="sc-card-value">{value_str}</div>
-        <div class="sc-card-sub">
-            Previous: <b>{prev_str}</b><br/>
-            Updated: <span class="mono">{ts_str}</span>
-            {f'<br/><span>{extra_note}</span>' if extra_note else ''}
-        </div>
-    </div>
-    """
+def _env_status(val: float | None, low: float, high: float, crit_margin: float = 3.0) -> tuple[str, str]:
+    if val is None:
+        return "Not Connected", "slate"
+    if low <= val <= high:
+        return "Normal", "green"
+    if val > high + crit_margin or val < low - crit_margin:
+        return "Critical", "red"
+    return "Warning", "amber"
 
 
 # ==============================================================================
-# 1. Executive Command Center
+# 1. Main Dashboard (Overview of All Project Objectives)
 # ==============================================================================
 
 def render_dashboard(mode: str, classroom_code: str) -> None:
     page_header(
-        "Executive Command Center",
-        "SMART CLASSROOM INTELLIGENCE — \"Intelligence for Better Learning Environments.\"",
+        "Smart Classroom Dashboard",
+        f"Real-time comfort, occupancy, energy monitoring, and AI anomaly overview for {classroom_code}",
     )
-    with st.spinner("Loading campus executive metrics..."):
-        exec_data = api_get("/api/v1/executive", {"mode": mode})
-        readings_resp = api_get("/api/v1/readings", {"classroom_code": classroom_code, "mode": mode, "limit": 80})
 
-    # Top Executive KPI Row
-    c1, c2, c3, c4 = st.columns(4)
-    with c1:
-        eff_val = f"{exec_data['campus_energy_efficiency']:.1f} / 100" if exec_data["campus_energy_efficiency"] is not None else "—"
-        kpi_card(
-            "Campus Energy Efficiency",
-            eff_val,
-            f"Classroom Utilization: {exec_data['utilization_pct']}% ({exec_data['active_classrooms']}/{exec_data['total_classrooms']} active)",
-            provenance_pill(mode, "CALCULATED"),
-        )
-    with c2:
-        cmf_val = f"{exec_data['avg_comfort_score']:.1f} / 100" if exec_data["avg_comfort_score"] is not None else "—"
-        kpi_card(
-            "Avg Classroom Comfort",
-            cmf_val,
-            f"Monitored Rooms: {exec_data['total_classrooms']} · Selected: {classroom_code}",
-            provenance_pill(mode, "ESTIMATED"),
-        )
-    with c3:
-        cur = exec_data["currency"]
-        sav_line = (
-            f"Wasted: {exec_data['wasted_energy_kwh']:.5f} kWh (~{cur}{exec_data['estimated_waste_cost']:.2f})"
-            if exec_data["financial_savings_available"]
-            else f"Wasted: {exec_data['wasted_energy_kwh']:.5f} kWh · Power: {exec_data['total_power_w']:.1f} W"
-        )
-        kpi_card(
-            "Total Energy Consumed",
-            f"{exec_data['total_energy_kwh']:.4f} kWh",
-            sav_line,
-            provenance_pill(mode, "MEASURED"),
-        )
-    with c4:
-        crit = exec_data["critical_alerts_count"]
-        hw_str = f"{exec_data['active_hardware_devices']} / {exec_data['total_hardware_devices']}"
-        kpi_card(
-            "Critical Alerts & Hardware",
-            str(crit),
-            f"Online Hardware: {hw_str} · Opportunities: {exec_data['saving_opportunities_count']}",
-            status_pill("Critical" if crit > 0 else "Nominal", "red" if crit > 0 else "green"),
-        )
+    readings_resp = api_get("/api/v1/readings", {"classroom_code": classroom_code, "mode": mode, "limit": 80})
+    settings_resp = api_get("/api/v1/settings", {"classroom_code": classroom_code})
+    occ_resp = api_get("/api/v1/occupancy", {"classroom_code": classroom_code, "mode": mode, "limit": 20})
+    energy_resp = api_get("/api/v1/energy", {"classroom_code": classroom_code, "mode": mode, "limit": 80})
+    comfort_resp = api_get("/api/v1/comfort", {"classroom_code": classroom_code, "mode": mode})
+    anom_resp = api_get("/api/v1/anomalies", {"classroom_code": classroom_code, "mode": mode})
+    recs_resp = api_get("/api/v1/recommendations", {"classroom_code": classroom_code, "mode": mode})
 
-    # Campus Intelligence Summary + Quick Fleet Status
-    col_sum, col_fleet = st.columns([1.0, 1.35])
-    with col_sum:
-        st.markdown("#### Campus Intelligence Summary")
-        bullets = "".join(f"<li style='margin-bottom:6px;'>{b}</li>" for b in exec_data["campus_intelligence_summary"])
-        st.markdown(
-            f"""
-            <div class="sc-card">
-                <div class="sc-card-label">Live Database-Backed Briefing ({mode})</div>
-                <ul style="margin:6px 0 0 18px;padding:0;font-size:0.9rem;line-height:1.5;">
-                    {bullets}
-                </ul>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-        # Energy Consumed vs Wasted across classrooms
-        fleet = exec_data.get("fleet", [])
-        if fleet:
-            fdf = pd.DataFrame(fleet)
-            fig_w = go.Figure()
-            fig_w.add_trace(go.Bar(x=fdf["classroom_code"], y=fdf["cumulative_kwh"], name="Total (kWh)", marker_color="#007AFF"))
-            fig_w.add_trace(go.Bar(x=fdf["classroom_code"], y=fdf["wasted_kwh"], name="Wasted Idle (kWh)", marker_color="#FF9500"))
-            style_plotly(fig_w, height=230, y_title="kWh")
-            fig_w.update_layout(barmode="group")
-            st.plotly_chart(fig_w, width="stretch")
-
-    with col_fleet:
-        st.markdown("#### Intelligent Classroom Status Matrix")
-        fleet = exec_data.get("fleet", [])
-        if fleet:
-            for rm in fleet:
-                st_badge = intelligent_status_pill(rm["status_color"], rm["status_label"])
-                occ_badge = status_pill(rm["occupancy_status"], "green" if rm["occupancy_status"] == "ACTIVE" else "slate")
-                cmf = f"{rm['comfort_score']:.1f}" if rm["comfort_score"] is not None else "—"
-                eff = f"{rm['efficiency_score']:.1f}" if rm["efficiency_score"] is not None else "—"
-                pwr = f"{rm['power_w']:.2f} W" if rm["power_w"] is not None else "—"
-                st.markdown(
-                    f"""
-                    <div class="sc-card" style="padding:12px 16px;">
-                        <div style="display:flex;justify-content:space-between;align-items:center;">
-                            <b>{rm['classroom_code']} — {rm['classroom_name']}</b>
-                            <div>{st_badge} {occ_badge}</div>
-                        </div>
-                        <div class="sc-card-sub">
-                            Comfort: <b>{cmf}</b> · Efficiency: <b>{eff}</b> · Power: <b>{pwr}</b> ·
-                            Wasted: <b>{rm['wasted_kwh']:.5f} kWh</b> · Alerts: <b>{rm['open_alerts']}</b>
-                        </div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
-
+    cfg = settings_resp["classroom"]
     readings = readings_resp.get("readings", [])
+
     if not readings:
         st.info(
-            "No sensor readings recorded yet in LIVE HARDWARE MODE. "
-            "Connect your ESP32 to `/api/v1/telemetry` (see **Hardware Status**) or switch to **DEMO** mode in System Settings."
+            "No sensor readings available yet in this mode. "
+            "Connect your ESP32 to `/api/v1/telemetry` (see **Hardware Connection**) or switch to **DEMO** mode in **System Settings**."
         )
-        return
-
-    df = pd.DataFrame(readings)
-    df["recorded_at"] = pd.to_datetime(df["recorded_at"])
-    st.markdown(f"#### Selected Classroom Trend ({classroom_code})")
-    fig = go.Figure()
-    if df["temperature_c"].notna().any():
-        fig.add_trace(go.Scatter(x=df["recorded_at"], y=df["temperature_c"], name="Temp (°C)", mode="lines", line=dict(color="#007AFF", width=2.2, shape="spline")))
-    if df["humidity_pct"].notna().any():
-        fig.add_trace(go.Scatter(x=df["recorded_at"], y=df["humidity_pct"], name="Humidity (%)", mode="lines", line=dict(color="#32ADE6", width=2, dash="dot", shape="spline")))
-    if df["power_w"].notna().any():
-        fig.add_trace(go.Scatter(x=df["recorded_at"], y=df["power_w"], name="Power (W)", mode="lines", line=dict(color="#5856D6", width=2.2, shape="spline"), yaxis="y2"))
-    style_plotly(fig, height=300, y_title="Temp (°C) / Humidity (%)")
-    fig.update_layout(yaxis2=dict(title="Power (W)", overlaying="y", side="right", showgrid=False, zeroline=False))
-    st.plotly_chart(fig, width="stretch")
-
-
-# ==============================================================================
-# 2. Live Environmental Monitoring
-# ==============================================================================
-
-def render_live_monitoring(mode: str, classroom_code: str) -> None:
-    page_header("Live Environmental Monitoring", "Per-sensor telemetry with provenance badges (Measured vs Estimated vs Simulated)")
-    resp = api_get("/api/v1/readings", {"classroom_code": classroom_code, "mode": mode, "limit": 100})
-    settings_resp = api_get("/api/v1/settings", {"classroom_code": classroom_code})
-    cfg = settings_resp["classroom"]
-    readings = resp.get("readings", [])
-
-    if not readings:
-        st.info("No live environmental readings available yet for this mode.")
         return
 
     df = pd.DataFrame(readings)
     df["recorded_at"] = pd.to_datetime(df["recorded_at"])
     curr = df.iloc[-1]
-    prev = df.iloc[-2] if len(df) > 1 else None
+    ts_str = _fmt_ts(str(curr["recorded_at"]))
+
+    # A. Environmental Monitoring
+    st.markdown("#### A. Environmental Monitoring")
+    c1, c2, c3, c4 = st.columns(4)
+
+    with c1:
+        if curr["dht_valid"] and pd.notna(curr["temperature_c"]):
+            t_val = float(curr["temperature_c"])
+            lbl, tone = _env_status(t_val, cfg["comfort_temp_min"], cfg["comfort_temp_max"])
+            kpi_card("Temperature (°C)", f"{t_val:.1f} °C", f"Target: {cfg['comfort_temp_min']}–{cfg['comfort_temp_max']} °C · {ts_str}", status_pill(lbl, tone))
+        else:
+            kpi_card("Temperature (°C)", "NOT CONNECTED", f"DHT22 fault/NaN · {ts_str}", status_pill("Critical", "red"))
+
+    with c2:
+        if curr["dht_valid"] and pd.notna(curr["humidity_pct"]):
+            h_val = float(curr["humidity_pct"])
+            lbl, tone = _env_status(h_val, cfg["comfort_humidity_min"], cfg["comfort_humidity_max"], crit_margin=10.0)
+            kpi_card("Humidity (%)", f"{h_val:.1f} %", f"Target: {cfg['comfort_humidity_min']}–{cfg['comfort_humidity_max']} % · {ts_str}", status_pill(lbl, tone))
+        else:
+            kpi_card("Humidity (%)", "NOT CONNECTED", f"DHT22 fault/NaN · {ts_str}", status_pill("Critical", "red"))
+
+    with c3:
+        if curr["ldr_valid"] and (pd.notna(curr["estimated_lux"]) or pd.notna(curr["ldr_raw"])):
+            l_str = f"{curr['estimated_lux']:.0f} lux" if pd.notna(curr["estimated_lux"]) else f"ADC {int(curr['ldr_raw'])}"
+            low_l = (pd.notna(curr["estimated_lux"]) and float(curr["estimated_lux"]) < cfg["comfort_lux_min"]) or (
+                pd.notna(curr["ldr_raw"]) and int(curr["ldr_raw"]) < cfg["ldr_raw_min"]
+            )
+            kpi_card("Light Intensity", l_str, f"LDR {curr['ldr_mode']} · {ts_str}", status_pill("Warning" if low_l else "Normal", "amber" if low_l else "green"))
+        else:
+            kpi_card("Light Intensity", "NOT CONNECTED", f"No LDR signal · {ts_str}", status_pill("Critical", "red"))
+
+    with c4:
+        if curr["sound_valid"] and (pd.notna(curr["estimated_db"]) or pd.notna(curr["sound_raw"])):
+            s_str = f"{curr['estimated_db']:.1f} dB" if pd.notna(curr["estimated_db"]) else f"ADC {int(curr['sound_raw'])}"
+            loud = (pd.notna(curr["estimated_db"]) and float(curr["estimated_db"]) > cfg["noise_db_threshold"]) or (
+                pd.notna(curr["sound_raw"]) and int(curr["sound_raw"]) > cfg["noise_raw_threshold"]
+            )
+            kpi_card("Noise Level", s_str, f"Sound {curr['sound_mode']} · {ts_str}", status_pill("Warning" if loud else "Normal", "amber" if loud else "green"))
+        else:
+            kpi_card("Noise Level", "NOT CONNECTED", f"No sound signal · {ts_str}", status_pill("Critical", "red"))
+
+    # B, C, D, E Summary Row
+    st.markdown("#### B–E. Occupancy, Energy, Comfort & AI Anomaly Summary")
+    s1, s2, s3, s4 = st.columns(4)
+
+    with s1:
+        occ_st = occ_resp["current_status"]
+        occ_tone = "green" if occ_st == "ACTIVE" else ("amber" if occ_st == "INACTIVE" else "slate")
+        kpi_card(
+            "Classroom Occupancy",
+            occ_st,
+            f"PIR Motion: {'Detected' if curr['motion_detected'] else 'Idle'} · Last: {_fmt_ts(occ_resp['last_motion_at'])}",
+            status_pill(occ_st, occ_tone),
+        )
+
+    with s2:
+        e_lat = energy_resp["latest"]
+        if curr["current_valid"] and e_lat["power_w"] is not None:
+            kpi_card(
+                "Energy Monitoring",
+                f"{e_lat['power_w']:.2f} W",
+                f"{e_lat['current_a']:.3f} A @ {energy_resp['nominal_voltage_v']:.1f}V · {e_lat['cumulative_kwh']:.4f} kWh",
+                status_pill("Measured", "blue"),
+            )
+        else:
+            kpi_card(
+                "Energy Monitoring",
+                "NOT CONFIGURED",
+                "Current sensor not connected or uncalibrated",
+                status_pill("Not Connected", "slate"),
+            )
+
+    with s3:
+        c_score = comfort_resp["overall_score"]
+        c_stat = comfort_resp["status"]
+        c_tone = "green" if c_stat == "OPTIMAL" else ("blue" if c_stat == "ACCEPTABLE" else ("amber" if c_stat == "SUBOPTIMAL" else "red"))
+        kpi_card(
+            "Comfort Score (Indicative)",
+            f"{c_score:.1f} / 100" if c_score is not None else "—",
+            "Project comfort metric (Temp, Humidity, Light)",
+            status_pill(c_stat, c_tone),
+        )
+
+    with s4:
+        anoms = anom_resp.get("anomalies", [])
+        if not anom_resp["model_ready"]:
+            kpi_card(
+                "AI Anomaly Detection",
+                f"{anom_resp['valid_samples']} / {anom_resp['min_samples_required']}",
+                "Collecting baseline for Isolation Forest",
+                status_pill("Warmup", "amber"),
+            )
+        else:
+            kpi_card(
+                "AI Anomaly Detection",
+                f"{len(anoms)} Flagged",
+                f"Isolation Forest active ({anom_resp['valid_samples']} samples)",
+                status_pill("Anomaly" if anoms else "Normal", "red" if anoms else "green"),
+            )
+
+    # Compact Environmental & Energy Charts
+    col_ch1, col_ch2 = st.columns(2)
+    with col_ch1:
+        st.markdown("#### Environmental Trend (Temp & Humidity)")
+        fig_env = go.Figure()
+        if df["temperature_c"].notna().any():
+            fig_env.add_trace(go.Scatter(x=df["recorded_at"], y=df["temperature_c"], name="Temp (°C)", line=dict(color="#2563EB", width=2)))
+        if df["humidity_pct"].notna().any():
+            fig_env.add_trace(go.Scatter(x=df["recorded_at"], y=df["humidity_pct"], name="Humidity (%)", line=dict(color="#16A34A", width=2, dash="dot")))
+        style_plotly(fig_env, height=250, y_title="Value")
+        st.plotly_chart(fig_env, width="stretch")
+
+    with col_ch2:
+        st.markdown("#### Energy Consumption Trend (W)")
+        e_series = energy_resp.get("series", [])
+        if e_series:
+            edf = pd.DataFrame(e_series)
+            edf["recorded_at"] = pd.to_datetime(edf["recorded_at"])
+            fig_en = go.Figure()
+            fig_en.add_trace(go.Scatter(x=edf["recorded_at"], y=edf["power_w"], name="Power (W)", line=dict(color="#2563EB", width=2), fill="tozeroy", fillcolor="rgba(37,99,235,0.08)"))
+            anom_pts = edf[edf["is_anomaly"] == True]
+            if not anom_pts.empty:
+                fig_en.add_trace(go.Scatter(x=anom_pts["recorded_at"], y=anom_pts["power_w"], mode="markers", name="AI Anomaly", marker=dict(color="#DC2626", size=9, symbol="x")))
+            style_plotly(fig_en, height=250, y_title="Power (W)")
+            st.plotly_chart(fig_en, width="stretch")
+
+    # F. Smart Recommendations
+    st.markdown("#### F. Smart Recommendations")
+    recs = recs_resp.get("recommendations", [])
+    if not recs:
+        st.success("All classroom parameters are within normal thresholds. No optimization actions required.")
+    else:
+        for r in recs:
+            tone = "red" if r["priority"] == "HIGH" else "amber"
+            st.markdown(
+                f"""
+                <div class="sc-card">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                        <b>{r['title']}</b>
+                        {status_pill(r['priority'], tone)}
+                    </div>
+                    <div class="sc-card-sub">
+                        {r['description']}<br/>
+                        <b>Triggering Condition:</b> <span class="mono">{r['evidence_summary']}</span>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+
+# ==============================================================================
+# 2. Live Monitoring
+# ==============================================================================
+
+def render_live_monitoring(mode: str, classroom_code: str) -> None:
+    page_header("Live Environmental Monitoring", "Temperature, humidity, light intensity, and noise readings with historical trends")
+    resp = api_get("/api/v1/readings", {"classroom_code": classroom_code, "mode": mode, "limit": 120})
+    settings_resp = api_get("/api/v1/settings", {"classroom_code": classroom_code})
+    cfg = settings_resp["classroom"]
+    readings = resp.get("readings", [])
+
+    if not readings:
+        st.info("No sensor readings received yet in this mode.")
+        return
+
+    df = pd.DataFrame(readings)
+    df["recorded_at"] = pd.to_datetime(df["recorded_at"])
+    curr = df.iloc[-1]
     ts_str = _fmt_ts(str(curr["recorded_at"]))
 
     c1, c2 = st.columns(2)
     with c1:
         if curr["dht_valid"] and pd.notna(curr["temperature_c"]):
-            t_now = float(curr["temperature_c"])
-            t_prev = f"{float(prev['temperature_c']):.1f} °C ({t_now - float(prev['temperature_c']):+.1f})" if prev is not None and pd.notna(prev["temperature_c"]) else "Initial reading"
-            in_range = cfg["comfort_temp_min"] <= t_now <= cfg["comfort_temp_max"]
-            st.markdown(
-                _sensor_card_html(
-                    "Temperature (DHT22)", f"{t_now:.1f} °C", t_prev,
-                    "Optimal" if in_range else "Out of Range",
-                    "green" if in_range else "amber", ts_str,
-                    provenance_pill(mode, "MEASURED"),
-                    f"Target: {cfg['comfort_temp_min']}–{cfg['comfort_temp_max']} °C",
-                ),
-                unsafe_allow_html=True,
-            )
+            t_val = float(curr["temperature_c"])
+            lbl, tone = _env_status(t_val, cfg["comfort_temp_min"], cfg["comfort_temp_max"])
+            kpi_card("Temperature", f"{t_val:.1f} °C", f"Target: {cfg['comfort_temp_min']}–{cfg['comfort_temp_max']} °C · {ts_str}", status_pill(lbl, tone))
         else:
-            st.markdown(
-                _sensor_card_html("Temperature (DHT22)", "Fault / NaN", "—", "Disconnected", "red", ts_str),
-                unsafe_allow_html=True,
-            )
-        fig_t = px.area(df, x="recorded_at", y="temperature_c", color_discrete_sequence=["#007AFF"])
-        fig_t.update_traces(line=dict(width=2.2, shape="spline"), fillcolor="rgba(0,122,255,0.08)")
+            kpi_card("Temperature", "NOT CONNECTED", f"DHT22 unavailable · {ts_str}", status_pill("Critical", "red"))
+        fig_t = px.line(df, x="recorded_at", y="temperature_c", color_discrete_sequence=["#2563EB"])
         style_plotly(fig_t, height=220, y_title="°C")
         st.plotly_chart(fig_t, width="stretch")
 
     with c2:
         if curr["dht_valid"] and pd.notna(curr["humidity_pct"]):
-            h_now = float(curr["humidity_pct"])
-            h_prev = f"{float(prev['humidity_pct']):.1f} % ({h_now - float(prev['humidity_pct']):+.1f})" if prev is not None and pd.notna(prev["humidity_pct"]) else "Initial reading"
-            in_range = cfg["comfort_humidity_min"] <= h_now <= cfg["comfort_humidity_max"]
-            st.markdown(
-                _sensor_card_html(
-                    "Relative Humidity (DHT22)", f"{h_now:.1f} %", h_prev,
-                    "Optimal" if in_range else "Out of Range",
-                    "green" if in_range else "amber", ts_str,
-                    provenance_pill(mode, "MEASURED"),
-                    f"Target: {cfg['comfort_humidity_min']}–{cfg['comfort_humidity_max']} %",
-                ),
-                unsafe_allow_html=True,
-            )
+            h_val = float(curr["humidity_pct"])
+            lbl, tone = _env_status(h_val, cfg["comfort_humidity_min"], cfg["comfort_humidity_max"], crit_margin=10.0)
+            kpi_card("Humidity", f"{h_val:.1f} %", f"Target: {cfg['comfort_humidity_min']}–{cfg['comfort_humidity_max']} % · {ts_str}", status_pill(lbl, tone))
         else:
-            st.markdown(
-                _sensor_card_html("Relative Humidity (DHT22)", "Fault / NaN", "—", "Disconnected", "red", ts_str),
-                unsafe_allow_html=True,
-            )
-        fig_h = px.area(df, x="recorded_at", y="humidity_pct", color_discrete_sequence=["#32ADE6"])
-        fig_h.update_traces(line=dict(width=2.2, shape="spline"), fillcolor="rgba(50,173,230,0.09)")
+            kpi_card("Humidity", "NOT CONNECTED", f"DHT22 unavailable · {ts_str}", status_pill("Critical", "red"))
+        fig_h = px.line(df, x="recorded_at", y="humidity_pct", color_discrete_sequence=["#16A34A"])
         style_plotly(fig_h, height=220, y_title="% RH")
         st.plotly_chart(fig_h, width="stretch")
 
     c3, c4 = st.columns(2)
     with c3:
-        ldr_val = f"{curr['estimated_lux']:.0f} lux" if pd.notna(curr["estimated_lux"]) else f"ADC {int(curr['ldr_raw'])}" if pd.notna(curr["ldr_raw"]) else "—"
-        ldr_sub = f"Raw ADC: {int(curr['ldr_raw'])} ({curr['ldr_mode']})" if pd.notna(curr["ldr_raw"]) else f"Mode: {curr['ldr_mode']}"
-        ldr_prev = f"ADC {int(prev['ldr_raw'])}" if prev is not None and pd.notna(prev["ldr_raw"]) else "Initial reading"
-        low_l = (pd.notna(curr["estimated_lux"]) and float(curr["estimated_lux"]) < cfg["comfort_lux_min"]) or (
-            pd.notna(curr["ldr_raw"]) and int(curr["ldr_raw"]) < cfg["ldr_raw_min"]
-        )
-        st.markdown(
-            _sensor_card_html(
-                "Light Intensity (LDR)", ldr_val, ldr_prev,
-                "Dim" if low_l else "Adequate",
-                "amber" if low_l else "green", ts_str,
-                provenance_pill(mode, "ESTIMATED" if pd.notna(curr["estimated_lux"]) else "MEASURED"),
-                ldr_sub,
-            ),
-            unsafe_allow_html=True,
-        )
-        y_col = "estimated_lux" if df["estimated_lux"].notna().any() else "ldr_raw"
-        fig_l = px.line(df, x="recorded_at", y=y_col, color_discrete_sequence=["#FF9500"])
-        fig_l.update_traces(line=dict(width=2.2, shape="spline"))
-        style_plotly(fig_l, height=220, y_title="Lux" if y_col == "estimated_lux" else "ADC")
+        if curr["ldr_valid"] and (pd.notna(curr["estimated_lux"]) or pd.notna(curr["ldr_raw"])):
+            l_val = f"{curr['estimated_lux']:.0f} lux" if pd.notna(curr["estimated_lux"]) else f"ADC {int(curr['ldr_raw'])}"
+            low_l = (pd.notna(curr["estimated_lux"]) and float(curr["estimated_lux"]) < cfg["comfort_lux_min"]) or (
+                pd.notna(curr["ldr_raw"]) and int(curr["ldr_raw"]) < cfg["ldr_raw_min"]
+            )
+            kpi_card("Light Intensity (LDR)", l_val, f"Raw ADC: {curr['ldr_raw']} ({curr['ldr_mode']}) · {ts_str}", status_pill("Warning" if low_l else "Normal", "amber" if low_l else "green"))
+        else:
+            kpi_card("Light Intensity (LDR)", "NOT CONNECTED", f"No valid LDR reading · {ts_str}", status_pill("Critical", "red"))
+        y_l = "estimated_lux" if df["estimated_lux"].notna().any() else "ldr_raw"
+        fig_l = px.line(df, x="recorded_at", y=y_l, color_discrete_sequence=["#D97706"])
+        style_plotly(fig_l, height=220, y_title="Lux" if y_l == "estimated_lux" else "ADC")
         st.plotly_chart(fig_l, width="stretch")
 
     with c4:
-        snd_val = f"{curr['estimated_db']:.1f} dB" if pd.notna(curr["estimated_db"]) else f"ADC {int(curr['sound_raw'])}" if pd.notna(curr["sound_raw"]) else "—"
-        snd_sub = f"Raw ADC: {int(curr['sound_raw'])} ({curr['sound_mode']})" if pd.notna(curr["sound_raw"]) else f"Mode: {curr['sound_mode']}"
-        snd_prev = f"ADC {int(prev['sound_raw'])}" if prev is not None and pd.notna(prev["sound_raw"]) else "Initial reading"
-        loud = (pd.notna(curr["estimated_db"]) and float(curr["estimated_db"]) > cfg["noise_db_threshold"]) or (
-            pd.notna(curr["sound_raw"]) and int(curr["sound_raw"]) > cfg["noise_raw_threshold"]
-        )
-        st.markdown(
-            _sensor_card_html(
-                "Noise Level (Sound Sensor)", snd_val, snd_prev,
-                "Loud" if loud else "Quiet",
-                "red" if loud else "green", ts_str,
-                provenance_pill(mode, "ESTIMATED" if pd.notna(curr["estimated_db"]) else "MEASURED"),
-                snd_sub,
-            ),
-            unsafe_allow_html=True,
-        )
-        y_col_s = "estimated_db" if df["estimated_db"].notna().any() else "sound_raw"
-        fig_s = px.line(df, x="recorded_at", y=y_col_s, color_discrete_sequence=["#5856D6"])
-        fig_s.update_traces(line=dict(width=2.2, shape="spline"))
-        style_plotly(fig_s, height=220, y_title="Est. dB" if y_col_s == "estimated_db" else "ADC")
+        if curr["sound_valid"] and (pd.notna(curr["estimated_db"]) or pd.notna(curr["sound_raw"])):
+            s_val = f"{curr['estimated_db']:.1f} dB" if pd.notna(curr["estimated_db"]) else f"ADC {int(curr['sound_raw'])}"
+            loud = (pd.notna(curr["estimated_db"]) and float(curr["estimated_db"]) > cfg["noise_db_threshold"]) or (
+                pd.notna(curr["sound_raw"]) and int(curr["sound_raw"]) > cfg["noise_raw_threshold"]
+            )
+            kpi_card("Noise Level (Sound)", s_val, f"Raw ADC: {curr['sound_raw']} ({curr['sound_mode']}) · {ts_str}", status_pill("Warning" if loud else "Normal", "amber" if loud else "green"))
+        else:
+            kpi_card("Noise Level (Sound)", "NOT CONNECTED", f"No valid sound reading · {ts_str}", status_pill("Critical", "red"))
+        y_s = "estimated_db" if df["estimated_db"].notna().any() else "sound_raw"
+        fig_s = px.line(df, x="recorded_at", y=y_s, color_discrete_sequence=["#2563EB"])
+        style_plotly(fig_s, height=220, y_title="dB" if y_s == "estimated_db" else "ADC")
         st.plotly_chart(fig_s, width="stretch")
+
+    st.download_button(
+        "Download Readings CSV",
+        data=df.to_csv(index=False).encode("utf-8"),
+        file_name=f"classroom_{classroom_code}_{mode.lower()}_readings.csv",
+        mime="text/csv",
+    )
 
 
 # ==============================================================================
-# 3. Classroom Occupancy
+# 3. Occupancy
 # ==============================================================================
 
 def render_occupancy(mode: str, classroom_code: str) -> None:
-    page_header("Classroom Occupancy", "PIR motion presence detection and configurable inactivity timeout history")
+    page_header("Classroom Occupancy", "PIR motion presence detection and inactivity timeout history")
     occ = api_get("/api/v1/occupancy", {"classroom_code": classroom_code, "mode": mode})
     readings_resp = api_get("/api/v1/readings", {"classroom_code": classroom_code, "mode": mode, "limit": 120})
 
@@ -319,16 +308,13 @@ def render_occupancy(mode: str, classroom_code: str) -> None:
 
     status = occ["current_status"]
     tone = "green" if status == "ACTIVE" else ("amber" if status == "INACTIVE" else "slate")
-    last_motion = _fmt_ts(occ["last_motion_at"])
-    timeout_min = round(occ["timeout_sec"] / 60.0, 1)
-
     c1, c2, c3 = st.columns(3)
     with c1:
-        kpi_card("Occupancy State", status, "Derived from PIR motion + timeout", status_pill(status, tone))
+        kpi_card("Classroom Status", status, "ACTIVE when PIR detects motion", status_pill(status, tone))
     with c2:
-        kpi_card("Last Motion Detected", last_motion, "Latest PIR HIGH trigger timestamp", provenance_pill(mode, "MEASURED"))
+        kpi_card("Last Detected Movement", _fmt_ts(occ["last_motion_at"]), "Timestamp of latest PIR trigger", status_pill("PIR Sensor", "blue"))
     with c3:
-        kpi_card("Inactivity Timeout", f"{occ['timeout_sec']} s ({timeout_min} min)", "ACTIVE → INACTIVE when idle", status_pill("Configurable", "violet"))
+        kpi_card("Inactivity Timeout", f"{occ['timeout_sec']} s ({occ['timeout_sec']/60:.1f} min)", "Configurable in System Settings", status_pill("Timeout", "slate"))
 
     readings = readings_resp.get("readings", [])
     if readings:
@@ -340,139 +326,150 @@ def render_occupancy(mode: str, classroom_code: str) -> None:
             go.Scatter(
                 x=df["recorded_at"], y=df["occ_num"],
                 mode="lines", line_shape="hv", fill="tozeroy",
-                line=dict(color="#28CD41", width=2.2),
-                fillcolor="rgba(40, 205, 65, 0.12)",
-                name="Occupancy (1=ACTIVE, 0=INACTIVE)",
+                line=dict(color="#16A34A", width=2),
+                fillcolor="rgba(22, 163, 74, 0.12)",
+                name="Occupancy",
             )
         )
-        style_plotly(fig, height=260, y_title="State")
+        style_plotly(fig, height=250, y_title="State")
         fig.update_yaxes(tickvals=[0, 1], ticktext=["INACTIVE", "ACTIVE"])
         st.plotly_chart(fig, width="stretch")
 
     history = occ.get("history", [])
     if history:
-        st.markdown("#### Occupancy Session History")
+        st.markdown("#### Occupancy History")
         st.dataframe(pd.DataFrame(history), width="stretch", hide_index=True)
     else:
-        st.info("No occupancy state transitions recorded yet.")
+        st.info("No occupancy history recorded yet.")
 
 
 # ==============================================================================
-# 4. Energy Analytics (+ Energy Efficiency Index & Energy Waste Detection)
+# 4. Energy Monitoring
 # ==============================================================================
 
 def render_energy(mode: str, classroom_code: str) -> None:
-    page_header("Energy Analytics & Waste Detection", "Measured electrical draw, documented Energy Efficiency Index, and idle waste intelligence")
+    page_header("Energy Monitoring", "Calibrated current, configured voltage, power draw, and energy consumption")
     energy = api_get("/api/v1/energy", {"classroom_code": classroom_code, "mode": mode, "limit": 300})
     waste_resp = api_get("/api/v1/energy/waste", {"classroom_code": classroom_code, "mode": mode})
-    eff = api_get("/api/v1/energy/efficiency", {"classroom_code": classroom_code, "mode": mode})
-
     latest = energy["latest"]
     waste = waste_resp["classroom"]
-    cur = waste["currency"]
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
-        val = f"{latest['current_a']:.3f} A" if latest["current_a"] is not None else "—"
-        kpi_card("Measured Current", val, f"Voltage: {energy['nominal_voltage_v']:.1f} V ({energy['supply_type']})", provenance_pill(mode, "MEASURED"))
+        if latest["current_a"] is not None:
+            kpi_card("Current (A)", f"{latest['current_a']:.3f} A", "Calibrated current sensor reading", status_pill("Measured", "blue"))
+        else:
+            kpi_card("Current (A)", "NOT CONFIGURED", "Current sensor uncalibrated or offline", status_pill("Not Connected", "slate"))
     with c2:
-        p_val = f"{latest['power_w']:.2f} W" if latest["power_w"] is not None else "—"
-        kpi_card("Calculated Power", p_val, f"Today: {energy['today_kwh']:.5f} kWh · 7d: {energy['last_7d_kwh']:.5f} kWh", provenance_pill(mode, "CALCULATED"))
+        kpi_card("Configured Voltage", f"{energy['nominal_voltage_v']:.1f} V ({energy['supply_type']})", "Editable in System Settings", status_pill(energy["supply_type"], "slate"))
     with c3:
-        eff_s = f"{eff['score']} / 100" if eff["score"] is not None else "—"
-        kpi_card(
-            "Energy Efficiency Index",
-            eff_s,
-            f"Grade {eff['grade']} ({eff['status']}) — Separate from Comfort Score",
-            status_pill(f"Grade {eff['grade']}", "green" if eff["grade"] in ("A", "B") else ("amber" if eff["grade"] == "C" else "red")),
-        )
+        p_val = f"{latest['power_w']:.2f} W" if latest["power_w"] is not None else "—"
+        kpi_card("Power (W)", p_val, "P = V × I (computed from valid current)", status_pill("Calculated", "blue"))
     with c4:
-        cost_txt = (
-            f"Est. Wasted: {cur}{waste['estimated_waste_cost']:.2f} (30d proj: {cur}{waste['projected_30d_savings']:.2f})"
-            if waste["financial_savings_available"]
-            else f"Share: {waste['waste_share_pct']}% · Tariff: {cur}{waste['tariff_per_kwh']:.2f}/kWh"
-        )
         kpi_card(
-            "Wasted Idle Energy",
-            f"{waste['wasted_kwh']:.5f} kWh",
-            cost_txt,
-            status_pill("Wasting Now" if waste["currently_wasting"] else "Idle Controlled", "red" if waste["currently_wasting"] else "green"),
+            "Energy Consumed",
+            f"{latest['cumulative_kwh']:.5f} kWh",
+            f"Today: {energy['today_kwh']:.5f} kWh · Idle waste: {waste['wasted_kwh']:.5f} kWh",
+            status_pill("Wasting" if waste["currently_wasting"] else "Normal", "amber" if waste["currently_wasting"] else "green"),
         )
-
-    st.caption(f"**Energy Efficiency Index Formula:** {eff['formula']}")
-
-    # Energy Waste Rules Panel
-    findings = waste.get("findings", [])
-    if findings:
-        st.markdown("#### Energy Waste Rules Triggered")
-        for f in findings:
-            st.warning(
-                f"**[{f['rule_code']}]** {f['reason']}  \n"
-                f"Detected: `{_fmt_ts(f.get('detected_at'))}` · "
-                f"**Recommended Action:** {f['recommended_action']}"
-            )
-    else:
-        st.success("No idle, nighttime, or repeated energy wastage patterns currently triggered.")
 
     series = energy.get("series", [])
     if not series:
-        st.info("No electrical telemetry available yet. Connect current sensor & ESP32 or use DEMO mode.")
+        st.info("No energy readings available yet.")
         return
 
     df = pd.DataFrame(series)
     df["recorded_at"] = pd.to_datetime(df["recorded_at"])
 
     fig = go.Figure()
-    fig.add_trace(
-        go.Scatter(
-            x=df["recorded_at"], y=df["power_w"],
-            mode="lines", name="Power (W)", line=dict(color="#007AFF", width=2.2, shape="spline"),
-            fill="tozeroy", fillcolor="rgba(0, 122, 255, 0.08)",
-        )
-    )
+    fig.add_trace(go.Scatter(x=df["recorded_at"], y=df["power_w"], mode="lines", name="Power (W)", line=dict(color="#2563EB", width=2), fill="tozeroy", fillcolor="rgba(37,99,235,0.08)"))
     anoms = df[df["is_anomaly"] == True]
     if not anoms.empty:
-        fig.add_trace(
-            go.Scatter(
-                x=anoms["recorded_at"], y=anoms["power_w"],
-                mode="markers", name="AI Anomaly",
-                marker=dict(color="#FF3B30", size=10, symbol="diamond"),
-            )
-        )
-    style_plotly(fig, height=310, y_title="Power (W)")
+        fig.add_trace(go.Scatter(x=anoms["recorded_at"], y=anoms["power_w"], mode="markers", name="AI Anomaly", marker=dict(color="#DC2626", size=9, symbol="x")))
+    style_plotly(fig, height=290, y_title="Power (W)")
     st.plotly_chart(fig, width="stretch")
 
-    col_a, col_b = st.columns(2)
-    with col_a:
-        st.markdown("#### Occupancy vs Energy Consumption")
-        occ_summary = df.groupby("is_occupied")["energy_kwh_interval"].sum().reset_index()
-        occ_summary["State"] = occ_summary["is_occupied"].map({True: "Occupied (ACTIVE)", False: "Unoccupied (INACTIVE)"})
-        fig_bar = px.bar(
-            occ_summary, x="State", y="energy_kwh_interval",
-            color="State", color_discrete_map={"Occupied (ACTIVE)": "#34C759", "Unoccupied (INACTIVE)": "#FF9500"},
-        )
-        style_plotly(fig_bar, height=250, y_title="Energy (kWh)")
-        st.plotly_chart(fig_bar, width="stretch")
-
-    with col_b:
-        st.markdown("#### Daily Energy Summary (kWh)")
-        df["date"] = df["recorded_at"].dt.date.astype(str)
-        daily = df.groupby("date")["energy_kwh_interval"].sum().reset_index()
-        fig_d = px.bar(daily, x="date", y="energy_kwh_interval", color_discrete_sequence=["#5856D6"])
-        style_plotly(fig_d, height=250, y_title="kWh")
-        st.plotly_chart(fig_d, width="stretch")
-
-    if waste.get("recent_waste_windows"):
-        st.markdown("#### Recent Unoccupied Waste Intervals")
-        st.dataframe(pd.DataFrame(waste["recent_waste_windows"]), width="stretch", hide_index=True)
+    occ_summary = df.groupby("is_occupied")["energy_kwh_interval"].sum().reset_index()
+    occ_summary["State"] = occ_summary["is_occupied"].map({True: "Occupied (ACTIVE)", False: "Unoccupied (INACTIVE)"})
+    fig_bar = px.bar(
+        occ_summary, x="State", y="energy_kwh_interval",
+        color="State", color_discrete_map={"Occupied (ACTIVE)": "#16A34A", "Unoccupied (INACTIVE)": "#D97706"},
+        title="Energy Usage: Occupied vs Unoccupied (kWh)",
+    )
+    style_plotly(fig_bar, height=240, y_title="Energy (kWh)")
+    st.plotly_chart(fig_bar, width="stretch")
 
 
 # ==============================================================================
-# 5. AI Anomaly Detection
+# 5. Comfort Analysis
+# ==============================================================================
+
+def render_comfort(mode: str, classroom_code: str) -> None:
+    page_header("Classroom Comfort Analysis", "Indicative comfort score based on temperature, humidity, and light intensity")
+    comfort = api_get("/api/v1/comfort", {"classroom_code": classroom_code, "mode": mode})
+
+    st.info(f"**Note:** {comfort['disclaimer']}")
+
+    score = comfort["overall_score"]
+    status = comfort["status"]
+    tone = "green" if status == "OPTIMAL" else ("blue" if status == "ACCEPTABLE" else ("amber" if status == "SUBOPTIMAL" else "red"))
+
+    col_g, col_b = st.columns([1.0, 1.3])
+    with col_g:
+        fig_g = go.Figure(
+            go.Indicator(
+                mode="gauge+number",
+                value=score if score is not None else 0,
+                number={"suffix": " / 100"},
+                title={"text": f"Comfort Score ({status})"},
+                gauge={
+                    "axis": {"range": [0, 100]},
+                    "bar": {"color": "#2563EB"},
+                    "steps": [
+                        {"range": [0, 50], "color": "#FEE2E2"},
+                        {"range": [50, 70], "color": "#FEF3C7"},
+                        {"range": [70, 85], "color": "#DBEAFE"},
+                        {"range": [85, 100], "color": "#DCFCE7"},
+                    ],
+                },
+            )
+        )
+        style_plotly(fig_g, height=260)
+        st.plotly_chart(fig_g, width="stretch")
+
+    with col_b:
+        kpi_card(
+            "Overall Comfort Status",
+            f"{score:.1f} / 100" if score is not None else "Unavailable",
+            f"Updated: {_fmt_ts(comfort.get('recorded_at'))}",
+            status_pill(status, tone),
+        )
+        contrib = pd.DataFrame(
+            [
+                {"Parameter": "Temperature (45%)", "Score": comfort.get("temp_score") or 0.0},
+                {"Parameter": "Humidity (30%)", "Score": comfort.get("humidity_score") or 0.0},
+                {"Parameter": "Light Intensity (25%)", "Score": comfort.get("light_score") or 0.0},
+            ]
+        )
+        fig_b = px.bar(
+            contrib, x="Score", y="Parameter", orientation="h",
+            range_x=[0, 100], color="Score", color_continuous_scale=["#DC2626", "#D97706", "#16A34A"],
+        )
+        style_plotly(fig_b, height=190, y_title="")
+        fig_b.update_layout(coloraxis_showscale=False)
+        st.plotly_chart(fig_b, width="stretch")
+
+    st.markdown("#### Suggestions to Improve Classroom Comfort")
+    for sug in comfort.get("suggestions", []):
+        st.markdown(f"- {sug}")
+
+
+# ==============================================================================
+# 6. AI Anomaly Detection
 # ==============================================================================
 
 def render_anomalies(mode: str, classroom_code: str) -> None:
-    page_header("AI Anomaly Detection", "Scikit-learn Isolation Forest multivariate power anomaly analysis & score distribution")
+    page_header("AI Anomaly Detection", "Scikit-learn Isolation Forest analysis of historical energy consumption")
     anom_resp = api_get("/api/v1/anomalies", {"classroom_code": classroom_code, "mode": mode})
     energy_resp = api_get("/api/v1/energy", {"classroom_code": classroom_code, "mode": mode, "limit": 300})
 
@@ -483,27 +480,19 @@ def render_anomalies(mode: str, classroom_code: str) -> None:
 
     c1, c2, c3 = st.columns(3)
     with c1:
-        kpi_card(
-            "Model Readiness",
-            "Active" if ready else "Collecting Data",
-            f"Valid samples: {samples} / {min_req} required",
-            status_pill("Ready" if ready else "Warmup", "green" if ready else "amber"),
-        )
+        kpi_card("Model Status", "Active" if ready else "Collecting Data", f"{samples} / {min_req} valid samples", status_pill("Ready" if ready else "Warmup", "green" if ready else "amber"))
     with c2:
-        kpi_card("Algorithm", "Isolation Forest", "Features: Power, Current, Occupied, Hour, Rolling Mean, Delta", status_pill("Scikit-learn", "violet"))
+        kpi_card("Algorithm", "Isolation Forest", "Scikit-learn outlier detection", status_pill("ML", "blue"))
     with c3:
-        kpi_card("Anomalies Flagged", str(len(anomalies)), "Abnormal consumption intervals", status_pill("Alert" if anomalies else "Clean", "red" if anomalies else "green"))
+        kpi_card("Anomalies Detected", str(len(anomalies)), "Unusual power intervals", status_pill("Alert" if anomalies else "Normal", "red" if anomalies else "green"))
 
     if not ready:
         st.progress(min(1.0, samples / max(min_req, 1)))
-        st.warning(
-            f"Insufficient historical data ({samples}/{min_req} samples). "
-            "No synthetic AI alerts are generated until enough real baseline samples exist."
-        )
+        st.warning(f"Insufficient training data ({samples}/{min_req} samples). No random or fake AI alerts are generated.")
 
-    if st.button("Re-run Isolation Forest on Stored History", type="primary"):
+    if st.button("Re-run Isolation Forest Analysis", type="primary"):
         res = api_post("/api/v1/anomalies/retrain", params={"classroom_code": classroom_code, "mode": mode})
-        st.success(f"Model evaluation completed: status={res['status']}, anomalies_found={res['anomalies_found']}")
+        st.success(f"Evaluation completed: status={res['status']}, anomalies_found={res['anomalies_found']}")
         st.rerun()
 
     series = energy_resp.get("series", [])
@@ -513,119 +502,15 @@ def render_anomalies(mode: str, classroom_code: str) -> None:
         normal_df = df[df["is_anomaly"] == False]
         anom_df = df[df["is_anomaly"] == True]
 
-        col_p, col_s = st.columns(2)
-        with col_p:
-            st.markdown("#### Normal vs Abnormal Power (W)")
-            fig = go.Figure()
-            fig.add_trace(go.Scatter(x=normal_df["recorded_at"], y=normal_df["power_w"], mode="markers+lines", name="Normal", line=dict(color="#007AFF", width=1.8), marker=dict(color="#007AFF", size=5)))
-            if not anom_df.empty:
-                fig.add_trace(go.Scatter(x=anom_df["recorded_at"], y=anom_df["power_w"], mode="markers", name="Anomaly", marker=dict(color="#FF3B30", size=11, symbol="x"), text=anom_df["anomaly_reason"]))
-            style_plotly(fig, height=300, y_title="Power (W)")
-            st.plotly_chart(fig, width="stretch")
-
-        with col_s:
-            st.markdown("#### Isolation Forest Decision Score (< 0 = Anomaly)")
-            scored = df[df["anomaly_score"].notna()]
-            if not scored.empty:
-                fig_sc = px.scatter(
-                    scored, x="recorded_at", y="anomaly_score", color="ai_status",
-                    color_discrete_map={"NORMAL": "#34C759", "ANOMALY": "#FF3B30"},
-                )
-                fig_sc.add_hline(y=0.0, line_dash="dash", line_color="#FF3B30")
-                style_plotly(fig_sc, height=300, y_title="Decision Score")
-                st.plotly_chart(fig_sc, width="stretch")
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=normal_df["recorded_at"], y=normal_df["power_w"], mode="markers+lines", name="Normal Consumption", line=dict(color="#2563EB", width=1.8), marker=dict(color="#2563EB", size=5)))
+        if not anom_df.empty:
+            fig.add_trace(go.Scatter(x=anom_df["recorded_at"], y=anom_df["power_w"], mode="markers", name="Unusual Consumption", marker=dict(color="#DC2626", size=10, symbol="x"), text=anom_df["anomaly_reason"]))
+        style_plotly(fig, height=290, y_title="Power (W)")
+        st.plotly_chart(fig, width="stretch")
 
     if anomalies:
-        st.markdown("#### Detected Anomaly Log")
+        st.markdown("#### Detected Anomalies & Explanations")
         st.dataframe(pd.DataFrame(anomalies), width="stretch", hide_index=True)
     elif ready:
-        st.info("No anomalies detected in the current dataset.")
-
-
-# ==============================================================================
-# 6. Comfort Analysis
-# ==============================================================================
-
-def render_comfort(mode: str, classroom_code: str) -> None:
-    page_header("Classroom Comfort Analysis", "Indicative comfort score, parameter contributions, and Temperature–Humidity correlation")
-    comfort = api_get("/api/v1/comfort", {"classroom_code": classroom_code, "mode": mode})
-    readings_resp = api_get("/api/v1/readings", {"classroom_code": classroom_code, "mode": mode, "limit": 120})
-
-    st.caption(f"**Methodology Notice:** {comfort['disclaimer']}")
-
-    score = comfort["overall_score"]
-    status = comfort["status"]
-    tone = "green" if status == "OPTIMAL" else ("blue" if status == "ACCEPTABLE" else ("amber" if status == "SUBOPTIMAL" else "red"))
-
-    col_gauge, col_bars = st.columns([1.0, 1.3])
-    with col_gauge:
-        fig_g = go.Figure(
-            go.Indicator(
-                mode="gauge+number",
-                value=score if score is not None else 0,
-                number={"suffix": " / 100"},
-                title={"text": f"Comfort Index ({status})"},
-                gauge={
-                    "axis": {"range": [0, 100]},
-                    "bar": {"color": "#007AFF"},
-                    "steps": [
-                        {"range": [0, 50], "color": "rgba(255,59,48,0.14)"},
-                        {"range": [50, 70], "color": "rgba(255,149,0,0.14)"},
-                        {"range": [70, 85], "color": "rgba(0,122,255,0.14)"},
-                        {"range": [85, 100], "color": "rgba(52,199,89,0.16)"},
-                    ],
-                },
-            )
-        )
-        style_plotly(fig_g, height=280)
-        st.plotly_chart(fig_g, width="stretch")
-
-    with col_bars:
-        kpi_card(
-            "Comfort Status",
-            f"{score:.1f} / 100" if score is not None else "Unavailable",
-            f"Recorded at: {_fmt_ts(comfort.get('recorded_at'))}",
-            provenance_pill(mode, "ESTIMATED") + " " + status_pill(status, tone),
-        )
-        contrib = pd.DataFrame(
-            [
-                {"Parameter": "Temperature (45% wt)", "Score": comfort.get("temp_score") or 0.0},
-                {"Parameter": "Humidity (30% wt)", "Score": comfort.get("humidity_score") or 0.0},
-                {"Parameter": "Light Intensity (25% wt)", "Score": comfort.get("light_score") or 0.0},
-            ]
-        )
-        fig_b = px.bar(
-            contrib, x="Score", y="Parameter", orientation="h",
-            range_x=[0, 100], color="Score", color_continuous_scale=["#FF3B30", "#FF9500", "#34C759"],
-        )
-        style_plotly(fig_b, height=200, y_title="")
-        fig_b.update_layout(coloraxis_showscale=False)
-        st.plotly_chart(fig_b, width="stretch")
-
-    readings = readings_resp.get("readings", [])
-    if readings:
-        df = pd.DataFrame(readings)
-        df["recorded_at"] = pd.to_datetime(df["recorded_at"])
-        col_c1, col_c2 = st.columns(2)
-        with col_c1:
-            st.markdown("#### Comfort Score Trend")
-            fig_ct = px.line(df, x="recorded_at", y="comfort_score", color_discrete_sequence=["#007AFF"])
-            fig_ct.update_traces(line=dict(width=2.2, shape="spline"))
-            style_plotly(fig_ct, height=250, y_title="Comfort (0–100)")
-            st.plotly_chart(fig_ct, width="stretch")
-        with col_c2:
-            st.markdown("#### Temperature & Humidity Correlation")
-            valid_th = df[df["temperature_c"].notna() & df["humidity_pct"].notna()]
-            if not valid_th.empty:
-                fig_corr = px.scatter(
-                    valid_th, x="temperature_c", y="humidity_pct",
-                    color="comfort_score", color_continuous_scale=["#FF3B30", "#FF9500", "#34C759"],
-                    hover_data=["recorded_at"],
-                )
-                style_plotly(fig_corr, height=250, y_title="Humidity (%)")
-                fig_corr.update_xaxes(title_text="Temperature (°C)")
-                st.plotly_chart(fig_corr, width="stretch")
-
-    st.markdown("#### Improvement Suggestions")
-    for sug in comfort.get("suggestions", []):
-        st.markdown(f"- {sug}")
+        st.info("No unusual energy consumption patterns detected.")

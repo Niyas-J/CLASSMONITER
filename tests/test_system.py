@@ -250,3 +250,15 @@ def test_executive_fleet_waste_efficiency_assistant_and_reports(client):
     )
     assert csv_resp.status_code == 200
     assert b"recorded_at" in csv_resp.content
+
+
+def test_duplicate_telemetry_protection(client):
+    fixed_ts = datetime.utcnow() - timedelta(seconds=2)
+    body = _make_payload(recorded_at=fixed_ts, current_a=0.9)
+    r1 = client.post("/api/v1/telemetry", json=body, headers={"X-API-Key": "test-secret-key"})
+    assert r1.status_code == 200
+    assert r1.json()["status"] == "accepted"
+
+    r2 = client.post("/api/v1/telemetry", json=body, headers={"X-API-Key": "test-secret-key"})
+    assert r2.status_code == 200
+    assert r2.json()["status"] == "duplicate_skipped"

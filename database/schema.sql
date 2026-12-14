@@ -194,7 +194,23 @@ CREATE TABLE IF NOT EXISTS recommendations (
     INDEX idx_rec_lookup (classroom_id, mode, is_dismissed, created_at)
 ) ENGINE=InnoDB;
 
--- 8. System Settings (Key-Value Store)
+-- 8. AI Anomaly Records (Dedicated Isolation Forest Log)
+CREATE TABLE IF NOT EXISTS anomaly_records (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    classroom_id INT NOT NULL,
+    energy_id BIGINT NULL,
+    detected_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    power_w DECIMAL(10, 3) NULL,
+    current_a DECIMAL(8, 4) NULL,
+    is_occupied TINYINT(1) NOT NULL DEFAULT 0,
+    anomaly_score DECIMAL(10, 6) NULL,
+    reason VARCHAR(500) NOT NULL,
+    mode ENUM('LIVE', 'DEMO') NOT NULL DEFAULT 'LIVE',
+    CONSTRAINT fk_anom_classroom FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE,
+    INDEX idx_anom_lookup (classroom_id, mode, detected_at)
+) ENGINE=InnoDB;
+
+-- 9. System Settings (Key-Value Store)
 CREATE TABLE IF NOT EXISTS system_settings (
     setting_key VARCHAR(64) PRIMARY KEY,
     setting_value VARCHAR(512) NOT NULL,

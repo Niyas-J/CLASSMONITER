@@ -1,4 +1,4 @@
-"""Main Streamlit Dashboard Entry Point — SMART CLASSROOM INTELLIGENCE."""
+"""Main Streamlit Dashboard Entry Point — Clean 9-Page Navigation."""
 
 import time
 import streamlit as st
@@ -12,37 +12,32 @@ from frontend.pages_core import (
     render_live_monitoring,
     render_occupancy,
 )
-from frontend.pages_fleet import render_ai_assistant, render_fleet
 from frontend.pages_ops import (
-    render_alerts,
     render_hardware,
     render_recommendations,
-    render_reports,
     render_settings,
 )
 from frontend.styles import inject_theme, render_mode_banner, status_pill
 
 
 st.set_page_config(
-    page_title="SMART CLASSROOM INTELLIGENCE",
+    page_title="Smart Classroom Monitor",
     page_icon="🏫",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
+inject_theme()
+
 NAV_ITEMS = [
     "Dashboard",
-    "Classroom Fleet",
     "Live Monitoring",
-    "Classroom Occupancy",
-    "Energy Analytics",
-    "AI Anomaly Detection",
+    "Occupancy",
+    "Energy Monitoring",
     "Comfort Analysis",
-    "AI Assistant",
+    "AI Anomaly Detection",
     "Smart Recommendations",
-    "Alerts & Notifications",
-    "Historical Reports",
-    "Hardware Status",
+    "Hardware Connection",
     "System Settings",
 ]
 
@@ -52,31 +47,25 @@ def main() -> None:
         health = api_get("/api/v1/health")
         mode = health.get("active_mode", "DEMO")
         summary = api_get("/api/v1/summary", {"mode": mode})
-        exec_info = api_get("/api/v1/executive", {"mode": mode})
-        settings_info = api_get("/api/v1/settings")
     except BackendAPIError as exc:
-        inject_theme("Apple Light")
         st.error(
             f"**Cannot connect to Python FastAPI Backend** (`{exc}`).\n\n"
-            "Start the backend server first:\n"
-            "```powershell\nuvicorn backend.api:app --host 0.0.0.0 --port 8000\n```"
+            "Start the backend server:\n"
+            "```powershell\npython -m uvicorn backend.api:app --host 0.0.0.0 --port 8000\n```"
         )
         return
-
-    theme_name = settings_info.get("system_settings", {}).get("ui_theme", "Apple Light")
-    inject_theme(theme_name)
 
     classrooms = [c["classroom_code"] for c in summary.get("classrooms", [])] or ["CR-101"]
 
     with st.sidebar:
         st.markdown(
             """
-            <div style="padding: 4px 0 8px 0;">
-                <div style="font-size:1.05rem;font-weight:700;letter-spacing:-0.02em;">
-                    SMART CLASSROOM INTELLIGENCE
+            <div style="padding: 4px 0 6px 0;">
+                <div style="font-size:1.05rem;font-weight:700;color:#111827;">
+                    Smart Classroom
                 </div>
-                <div style="font-size:0.78rem;opacity:0.72;">
-                    Intelligence for Better Learning Environments.
+                <div style="font-size:0.78rem;color:#64748B;">
+                    Comfort & Energy Optimization
                 </div>
             </div>
             """,
@@ -85,64 +74,45 @@ def main() -> None:
 
         mode_tone = "green" if mode == "LIVE" else "amber"
         st.markdown(
-            f'<div style="margin-bottom:10px;">{status_pill(mode + " MODE", mode_tone)}</div>',
+            f'<div style="margin-bottom:8px;">{status_pill(mode + " MODE", mode_tone)}</div>',
             unsafe_allow_html=True,
         )
 
-        selected_classroom = st.selectbox("Classroom Selector", classrooms, index=0)
-        st.markdown("<div style='height:4px'></div>", unsafe_allow_html=True)
+        selected_classroom = st.selectbox("Classroom", classrooms, index=0)
         selected_page = st.radio("Navigation", NAV_ITEMS, index=0, label_visibility="collapsed")
 
         st.markdown("---")
         unread = summary.get("unread_alerts_count", 0)
-        crit = exec_info.get("critical_alerts_count", 0)
         if unread > 0:
-            st.warning(f"🔔 {unread} unread alert(s) ({crit} critical)")
+            st.warning(f"{unread} unread alert(s)")
 
         auto_refresh = st.checkbox("Auto-refresh (5s)", value=False)
         if st.button("Refresh", width="stretch"):
             st.rerun()
 
-    if "last_toasted_unread" not in st.session_state:
-        st.session_state["last_toasted_unread"] = 0
-    unread_now = summary.get("unread_alerts_count", 0)
-    if unread_now > st.session_state["last_toasted_unread"]:
-        st.toast(f"New classroom alert ({unread_now} unread)")
-    st.session_state["last_toasted_unread"] = unread_now
-
     render_mode_banner(
         mode=mode,
         esp32_status=summary.get("esp32_connection_status", "NEVER_CONNECTED"),
         last_seen=summary.get("esp32_last_seen_at"),
-        unread_alerts=unread_now,
-        critical_alerts=exec_info.get("critical_alerts_count", 0),
     )
 
     try:
         if selected_page == "Dashboard":
             render_dashboard(mode, selected_classroom)
-        elif selected_page == "Classroom Fleet":
-            render_fleet(mode)
         elif selected_page == "Live Monitoring":
             render_live_monitoring(mode, selected_classroom)
-        elif selected_page == "Classroom Occupancy":
+        elif selected_page == "Occupancy":
             render_occupancy(mode, selected_classroom)
-        elif selected_page == "Energy Analytics":
+        elif selected_page == "Energy Monitoring":
             render_energy(mode, selected_classroom)
-        elif selected_page == "AI Anomaly Detection":
-            render_anomalies(mode, selected_classroom)
         elif selected_page == "Comfort Analysis":
             render_comfort(mode, selected_classroom)
-        elif selected_page == "AI Assistant":
-            render_ai_assistant(mode, selected_classroom)
+        elif selected_page == "AI Anomaly Detection":
+            render_anomalies(mode, selected_classroom)
         elif selected_page == "Smart Recommendations":
             render_recommendations(mode, selected_classroom)
-        elif selected_page == "Alerts & Notifications":
-            render_alerts(mode)
-        elif selected_page == "Historical Reports":
-            render_reports(mode, selected_classroom)
-        elif selected_page == "Hardware Status":
-            render_hardware(mode)
+        elif selected_page == "Hardware Connection":
+            render_hardware(mode, selected_classroom)
         elif selected_page == "System Settings":
             render_settings(mode, selected_classroom)
     except BackendAPIError as exc:
