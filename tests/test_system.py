@@ -1,0 +1,198 @@
+"""End-to-end automated tests for validation, occupancy, energy, AI, alerts, and FastAPI."""
+
+from datetime import datetime, timedelta
+import os
+import pytest
+from fastapi.testclient import TestClient
+
+# Use isolated in-memory/temp SQLite for unit/API tests without requiring a running MySQL daemon
+TEST_DB_PATH = os.path.join(os.path.dirname(__file__), "test_smart_classroom.db")
+os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB_PATH}"
+os.environ["ESP32_API_KEY"] = "test-secret-key"
+
+from backend.config import get_settings
+
+get_settings.cache_clear()
+
+from backend.db import ensure_tables_and_seed, get_engine, init_engine
+from backend.api import app
+from backend.schemas import (
+    CurrentSensorPayload,
+    DHT22Payload,
+    LDRPayload,
+    PIRPayload,
+    SensorBundle,
+    SoundPayload,
+    TelemetryPayload,
+)
+from backend.services.validation import validate_telemetry
+
+
+@pytest.fixture(scope="module", autouse=True)
+def setup_test_db():
+    if os.path.exists(TEST_DB_PATH):
+        os.remove(TEST_DB_PATH)
+    eng = init_engine(f"sqlite:///{TEST_DB_PATH}")
+    ensure_tables_and_seed(eng)
+    yield
+    eng.dispose()
+    if os.path.exists(TEST_DB_PATH):
+        os.remove(TEST_DB_PATH)
+
+
+@pytest.fixture
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+def _make_payload(
+    *,
+    temp=24.0,
+    hum=50.0,
+    dht_status="OK",
+    ldr_raw=2200,
+    sound_raw=1400,
+    motion=True,
+    current_a=0.8,
+    current_status="OK",
+    recorded_at=None,
+) -> dict:
+    p = TelemetryPayload(
+        device_id="ESP32-CR101-01",
+        classroom_code="CR-101",
+        wifi_ssid="LabWiFi",
+        wifi_rssi=-52,
+        ip_address="192.168.1.55",
+        uptime_sec=120,
+        recorded_at=recorded_at,
+        sensors=SensorBundle(
+            dht22=DHT22Payload(status=dht_status, temperature_c=temp, humidity_pct=hum),
+            ldr=LDRPayload(mode="ANALOG", raw_adc=ldr_raw, estimated_lux=420.0),
+            sound=SoundPayload(mode="ANALOG", raw_adc=sound_raw, estimated_db=52.0),
+            pir=PIRPayload(motion_detected=motion, raw_state=1 if motion else 0),
+            current=CurrentSensorPayload(
+                model="ACS712_5A",
+                raw_adc=2100,
+                current_a=current_a,
+                zero_offset_mv=1650.0,
+                sensor_status=current_status,
+            ),
+        ),
+    )
+    return p.model_dump(mode="json")
+
+
+def test_validation_detects_disconnected_dht_and_current():
+    payload = TelemetryPayload(
+        device_id="ESP32-CR101-01",
+        sensors=SensorBundle(
+            dht22=DHT22Payload(status="DISCONNECTED_OR_NAN", temperature_c=None, humidity_pct=None),
+            ldr=LDRPayload(mode="DIGITAL", digital_state=True),
+            sound=SoundPayload(mode="ANALOG", raw_adc=0),
+            pir=PIRPayload(motion_detected=False),
+            current=CurrentSensorPayload(model="UNCONFIGURED", sensor_status="NOT_CONNECTED"),
+        ),
+    )
+    res = validate_telemetry(payload)
+    assert res.dht_valid is False
+    assert res.dht_status == "DISCONNECTED_OR_NAN"
+    assert res.ldr_valid is True
+    assert res.ldr_status == "DIGITAL_TRIGGER"
+    assert res.sound_status == "RAIL_LOW_OR_OPEN"
+    assert res.current_valid is False
+    assert res.data_quality_status == "PARTIAL"
+
+
+def test_api_key_required_for_live_telemetry(client):
+    body = _make_payload()
+    r_unauth = client.post("/api/v1/telemetry", json=body)
+    assert r_unauth.status_code == 401
+
+    r_ok = client.post("/api/v1/telemetry", json=body, headers={"X-API-Key": "test-secret-key"})
+    assert r_ok.status_code == 200
+    data = r_ok.json()
+    assert data["mode"] == "LIVE"
+    assert data["occupancy_status"] == "ACTIVE"
+    assert data["power_w"] == pytest.approx(9.6, rel=0.01)  # 12V * 0.8A
+
+
+def test_occupancy_timeout_and_inactive_energy_recommendation(client):
+    base = datetime.utcnow() - timedelta(minutes=10)
+    # Motion detected 10 min ago -> ACTIVE
+    r1 = client.post(
+        "/api/v1/telemetry",
+        json=_make_payload(motion=True, current_a=1.0, recorded_at=base),
+        headers={"X-API-Key": "test-secret-key"},
+    )
+    assert r1.status_code == 200
+    assert r1.json()["occupancy_status"] == "ACTIVE"
+
+    # 6 minutes later, no motion, still drawing 1.5A (18W > 1.5W standby) -> INACTIVE + waste recommendation
+    later = base + timedelta(minutes=6)
+    r2 = client.post(
+        "/api/v1/telemetry",
+        json=_make_payload(motion=False, current_a=1.5, recorded_at=later),
+        headers={"X-API-Key": "test-secret-key"},
+    )
+    assert r2.status_code == 200
+    assert r2.json()["occupancy_status"] == "INACTIVE"
+
+    recs = client.get("/api/v1/recommendations", params={"mode": "LIVE"}).json()["recommendations"]
+    rule_codes = {r["rule_code"] for r in recs}
+    assert "REC_INACTIVE_ENERGY_WASTE" in rule_codes
+
+
+def test_isolation_forest_handles_insufficient_data_then_detects_spike(client):
+    # Switch to DEMO and seed 40 normal points
+    assert client.post("/api/v1/settings/mode", json={"mode": "DEMO"}).status_code == 200
+
+    # First check: before 30 samples, model_ready must be False (never fake AI alerts)
+    client.delete("/api/v1/demo/reset")
+    client.post("/api/v1/demo/trigger", json={"classroom_code": "CR-101", "scenario": "normal_occupied", "ticks": 3})
+    anom_early = client.get("/api/v1/anomalies", params={"mode": "DEMO"}).json()
+    assert anom_early["model_ready"] is False
+    assert anom_early["anomalies"] == []
+
+    # Seed full baseline (>= 30 samples) and inject a huge power spike anomaly
+    client.post("/api/v1/demo/seed", params={"classroom_code": "CR-101", "count": 48})
+    spike = client.post(
+        "/api/v1/demo/trigger",
+        json={"classroom_code": "CR-101", "scenario": "energy_spike_anomaly", "ticks": 1},
+    ).json()
+    assert spike["latest"]["ai_status"] == "ANOMALY"
+    assert spike["latest"]["is_anomaly"] is True
+
+    anom_ready = client.get("/api/v1/anomalies", params={"mode": "DEMO"}).json()
+    assert anom_ready["model_ready"] is True
+    assert len(anom_ready["anomalies"]) >= 1
+    assert anom_ready["anomalies"][0]["reason"]
+
+
+def test_strict_live_vs_demo_isolation_and_dashboard_endpoints(client):
+    # Send a fresh LIVE packet at current UTC time so device is ONLINE
+    r_live = client.post(
+        "/api/v1/telemetry",
+        json=_make_payload(motion=True, current_a=0.75),
+        headers={"X-API-Key": "test-secret-key"},
+    )
+    assert r_live.status_code == 200
+
+    # Reset DEMO data and confirm LIVE summary still retains only real LIVE readings
+    client.delete("/api/v1/demo/reset")
+    live_summary = client.get("/api/v1/summary", params={"mode": "LIVE"}).json()
+    demo_summary = client.get("/api/v1/summary", params={"mode": "DEMO"}).json()
+
+    assert live_summary["mode"] == "LIVE"
+    assert live_summary["esp32_connection_status"] == "ONLINE"
+    assert demo_summary["mode"] == "DEMO"
+    assert demo_summary["classrooms"][0]["temperature_c"] is None
+
+    # Exercise remaining API endpoints used by the 11 Streamlit pages
+    assert client.get("/api/v1/health").status_code == 200
+    assert client.get("/api/v1/occupancy", params={"mode": "LIVE"}).status_code == 200
+    assert client.get("/api/v1/energy", params={"mode": "LIVE"}).status_code == 200
+    assert client.get("/api/v1/comfort", params={"mode": "LIVE"}).status_code == 200
+    assert client.get("/api/v1/alerts", params={"mode": "LIVE"}).status_code == 200
+    assert client.get("/api/v1/devices", params={"mode": "LIVE"}).status_code == 200
+    assert client.get("/api/v1/settings").status_code == 200

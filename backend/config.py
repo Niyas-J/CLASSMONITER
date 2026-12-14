@@ -1,0 +1,50 @@
+"""Application configuration loaded from environment variables."""
+
+from functools import lru_cache
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Centralized configuration for the Smart Classroom system."""
+
+    app_mode: str = "DEMO"  # LIVE or DEMO
+    mysql_host: str = "127.0.0.1"
+    mysql_port: int = 3306
+    mysql_database: str = "smart_classroom"
+    mysql_user: str = "classroom_user"
+    mysql_password: str = "classroom_pass"
+    database_url: str | None = None
+
+    api_host: str = "0.0.0.0"
+    api_port: int = 8000
+    backend_url: str = "http://127.0.0.1:8000"
+
+    esp32_api_key: str = "change-this-to-a-strong-device-key"
+
+    device_offline_timeout_sec: int = 30
+    default_occupancy_timeout_sec: int = 300
+    min_samples_for_ai: int = 30
+    ai_contamination: float = 0.05
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    @property
+    def resolved_database_url(self) -> str:
+        """Return explicit DATABASE_URL or construct the MySQL+PyMySQL URL."""
+        if self.database_url:
+            return self.database_url
+        return (
+            f"mysql+pymysql://{self.mysql_user}:{self.mysql_password}"
+            f"@{self.mysql_host}:{self.mysql_port}/{self.mysql_database}"
+            "?charset=utf8mb4"
+        )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return cached settings instance."""
+    return Settings()

@@ -1,0 +1,801 @@
+"""FastAPI REST Server for ESP32 telemetry ingestion and Smart Classroom dashboard."""
+
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
+import logging
+from typing import Literal
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from backend.config import get_settings
+from backend.db import check_db_health, ensure_tables_and_seed, get_db, get_db_session
+from backend.models import (
+    Alert,
+    Classroom,
+    Device,
+    EnergyConsumption,
+    OccupancyRecord,
+    Recommendation,
+    SensorReading,
+    SystemSetting,
+)
+from backend.schemas import (
+    ClassroomUpdateRequest,
+    DemoScenarioRequest,
+    HeartbeatPayload,
+    ModeUpdateRequest,
+    TelemetryPayload,
+)
+from backend.services.alerts import check_offline_devices
+from backend.services.anomaly_detection import retrain_and_score_history
+from backend.services.comfort import COMFORT_DISCLAIMER, compute_comfort_score
+from backend.services.energy import CURRENT_SENSOR_SPECS
+from backend.services.ingestion import get_system_setting, process_telemetry
+from backend.services.occupancy import check_occupancy_timeouts, get_mode_occupancy_state
+from backend.services.simulator import build_demo_payload, seed_demo_baseline
+
+logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+
+
+async def _watchdog_loop() -> None:
+    """Periodic background task checking ESP32 offline timeouts and PIR occupancy timeouts."""
+    settings = get_settings()
+    while True:
+        try:
+            with get_db_session() as db:
+                now = datetime.utcnow()
+                timeout_sec = int(
+                    get_system_setting(db, "device_offline_timeout_sec", str(settings.device_offline_timeout_sec))
+                )
+                active_mode = get_system_setting(db, "app_mode", settings.app_mode).upper()
+                check_offline_devices(db, now=now, timeout_sec=timeout_sec, mode="LIVE")
+                check_occupancy_timeouts(db, now=now, mode="LIVE")
+                if active_mode == "DEMO":
+                    check_occupancy_timeouts(db, now=now, mode="DEMO")
+        except Exception as exc:
+            logger.warning("Watchdog cycle skipped/error: %s", exc)
+        await asyncio.sleep(10)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Initialize schema/seed on startup and launch background watchdog."""
+    try:
+        ensure_tables_and_seed()
+    except Exception as exc:
+        logger.error("Startup DB initialization failed: %s", exc)
+    task = asyncio.create_task(_watchdog_loop())
+    yield
+    task.cancel()
+
+
+app = FastAPI(
+    title="AI Smart Classroom Comfort & Energy Optimization API",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+
+def _verify_api_key(x_api_key: str | None = Header(default=None)) -> None:
+    settings = get_settings()
+    if settings.esp32_api_key and x_api_key != settings.esp32_api_key:
+        raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
+
+
+def _active_mode(db: Session, mode_override: str | None = None) -> str:
+    if mode_override in ("LIVE", "DEMO"):
+        return mode_override
+    return get_system_setting(db, "app_mode", get_settings().app_mode).upper()
+
+
+def _resolve_classroom(db: Session, classroom_code: str | None) -> Classroom:
+    query = db.query(Classroom)
+    if classroom_code:
+        classroom = query.filter(Classroom.code == classroom_code).first()
+    else:
+        classroom = query.order_by(Classroom.id.asc()).first()
+    if not classroom:
+        raise HTTPException(status_code=404, detail="Classroom not found")
+    return classroom
+
+
+# ------------------------------------------------------------------------------
+# Health & ESP32 Hardware Ingestion Endpoints
+# ------------------------------------------------------------------------------
+
+@app.get("/api/v1/health")
+def health_check(db: Session = Depends(get_db)):
+    ok, msg = check_db_health()
+    mode = get_system_setting(db, "app_mode", "DEMO") if ok else "UNKNOWN"
+    return {
+        "status": "ok" if ok else "degraded",
+        "database": msg,
+        "active_mode": mode,
+        "server_time_utc": datetime.utcnow().isoformat(),
+    }
+
+
+@app.post("/api/v1/telemetry", dependencies=[Depends(_verify_api_key)])
+def ingest_live_telemetry(payload: TelemetryPayload, db: Session = Depends(get_db)):
+    """Receive real JSON telemetry from physical ESP32 over Wi-Fi. Always stored as LIVE."""
+    return process_telemetry(db, payload, mode="LIVE", commit_each=False)
+
+
+@app.post("/api/v1/heartbeat", dependencies=[Depends(_verify_api_key)])
+def ingest_heartbeat(payload: HeartbeatPayload, db: Session = Depends(get_db)):
+    """Receive ESP32 connectivity heartbeat without fabricating sensor readings."""
+    now = datetime.utcnow()
+    classroom = db.query(Classroom).filter(Classroom.code == payload.classroom_code).first()
+    if not classroom:
+        classroom = Classroom(code=payload.classroom_code, name=f"Smart Classroom {payload.classroom_code}")
+        db.add(classroom)
+        db.flush()
+
+    device = db.query(Device).filter(Device.device_id == payload.device_id).first()
+    if not device:
+        device = Device(device_id=payload.device_id, classroom_id=classroom.id, mode="LIVE")
+        db.add(device)
+
+    device.classroom_id = classroom.id
+    device.wifi_ssid = payload.wifi_ssid
+    device.wifi_rssi = payload.wifi_rssi
+    device.ip_address = payload.ip_address
+    device.uptime_sec = payload.uptime_sec
+    if payload.firmware_version:
+        device.firmware_version = payload.firmware_version
+    if payload.diagnostics is not None:
+        device.diagnostics_json = payload.diagnostics
+    device.last_seen_at = now
+    device.connection_status = "ONLINE"
+    device.mode = "LIVE"
+    return {"status": "ok", "device_id": device.device_id, "last_seen_at": now.isoformat()}
+
+
+# ------------------------------------------------------------------------------
+# Dashboard Overview & Analytics Endpoints
+# ------------------------------------------------------------------------------
+
+@app.get("/api/v1/summary")
+def get_overview_summary(
+    mode: Literal["LIVE", "DEMO"] | None = None,
+    db: Session = Depends(get_db),
+):
+    m = _active_mode(db, mode)
+    classrooms = db.query(Classroom).filter(Classroom.is_monitored.is_(True)).all()
+    active_count = 0
+    inactive_count = 0
+    temps: list[float] = []
+    hums: list[float] = []
+    total_current_power_w = 0.0
+    total_energy_kwh = 0.0
+    latest_readings_by_classroom: list[dict] = []
+
+    for c in classrooms:
+        occ_status, last_motion = get_mode_occupancy_state(db, c.id, m)
+        if occ_status == "ACTIVE":
+            active_count += 1
+        elif occ_status == "INACTIVE":
+            inactive_count += 1
+
+        latest = (
+            db.query(SensorReading)
+            .filter(SensorReading.classroom_id == c.id, SensorReading.mode == m)
+            .order_by(SensorReading.recorded_at.desc(), SensorReading.id.desc())
+            .first()
+        )
+        latest_energy = (
+            db.query(EnergyConsumption)
+            .filter(EnergyConsumption.classroom_id == c.id, EnergyConsumption.mode == m)
+            .order_by(EnergyConsumption.recorded_at.desc(), EnergyConsumption.id.desc())
+            .first()
+        )
+        if latest:
+            if latest.dht_valid and latest.temperature_c is not None:
+                temps.append(float(latest.temperature_c))
+            if latest.dht_valid and latest.humidity_pct is not None:
+                hums.append(float(latest.humidity_pct))
+            if latest.current_valid and latest.power_w is not None:
+                total_current_power_w += float(latest.power_w)
+
+        if latest_energy:
+            total_energy_kwh += float(latest_energy.cumulative_kwh)
+
+        latest_readings_by_classroom.append(
+            {
+                "classroom_code": c.code,
+                "classroom_name": c.name,
+                "occupancy_status": occ_status,
+                "last_motion_at": last_motion.isoformat() if last_motion else None,
+                "temperature_c": latest.temperature_c if latest else None,
+                "humidity_pct": latest.humidity_pct if latest else None,
+                "ldr_raw": latest.ldr_raw if latest else None,
+                "estimated_lux": latest.estimated_lux if latest else None,
+                "sound_raw": latest.sound_raw if latest else None,
+                "estimated_db": latest.estimated_db if latest else None,
+                "current_a": latest.current_a if latest else None,
+                "power_w": latest.power_w if latest else None,
+                "comfort_score": latest.comfort_score if latest else None,
+                "last_updated_at": latest.recorded_at.isoformat() if latest else None,
+            }
+        )
+
+    unresolved_alerts = (
+        db.query(Alert).filter(Alert.mode == m, Alert.is_resolved.is_(False)).count()
+    )
+    unread_alerts = (
+        db.query(Alert)
+        .filter(Alert.mode == m, Alert.is_resolved.is_(False), Alert.is_read.is_(False))
+        .count()
+    )
+    devices = db.query(Device).filter(Device.mode == m).all()
+    if not devices and m == "LIVE":
+        devices = db.query(Device).filter(Device.mode == "LIVE").all()
+
+    primary_device = devices[0] if devices else None
+    return {
+        "mode": m,
+        "total_classrooms": len(classrooms),
+        "active_classrooms": active_count,
+        "inactive_classrooms": inactive_count,
+        "avg_temperature_c": round(sum(temps) / len(temps), 2) if temps else None,
+        "avg_humidity_pct": round(sum(hums) / len(hums), 2) if hums else None,
+        "current_power_w": round(total_current_power_w, 2) if latest_readings_by_classroom else None,
+        "total_energy_kwh": round(total_energy_kwh, 6),
+        "active_alerts_count": unresolved_alerts,
+        "unread_alerts_count": unread_alerts,
+        "esp32_connection_status": primary_device.connection_status if primary_device else "NEVER_CONNECTED",
+        "esp32_last_seen_at": (
+            primary_device.last_seen_at.isoformat()
+            if primary_device and primary_device.last_seen_at
+            else None
+        ),
+        "classrooms": latest_readings_by_classroom,
+    }
+
+
+@app.get("/api/v1/readings")
+def get_readings(
+    classroom_code: str | None = None,
+    mode: Literal["LIVE", "DEMO"] | None = None,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    limit: int = Query(default=200, ge=1, le=5000),
+    db: Session = Depends(get_db),
+):
+    m = _active_mode(db, mode)
+    classroom = _resolve_classroom(db, classroom_code)
+    q = db.query(SensorReading).filter(
+        SensorReading.classroom_id == classroom.id,
+        SensorReading.mode == m,
+    )
+    if start:
+        q = q.filter(SensorReading.recorded_at >= start)
+    if end:
+        q = q.filter(SensorReading.recorded_at <= end)
+
+    rows = q.order_by(SensorReading.recorded_at.desc(), SensorReading.id.desc()).limit(limit).all()
+    rows = list(reversed(rows))
+    return {
+        "mode": m,
+        "classroom_code": classroom.code,
+        "count": len(rows),
+        "readings": [
+            {
+                "id": r.id,
+                "device_id": r.device_id,
+                "recorded_at": r.recorded_at.isoformat(),
+                "temperature_c": r.temperature_c,
+                "humidity_pct": r.humidity_pct,
+                "ldr_raw": r.ldr_raw,
+                "ldr_mode": r.ldr_mode,
+                "ldr_digital_state": r.ldr_digital_state,
+                "estimated_lux": r.estimated_lux,
+                "sound_raw": r.sound_raw,
+                "sound_mode": r.sound_mode,
+                "sound_digital_state": r.sound_digital_state,
+                "estimated_db": r.estimated_db,
+                "motion_detected": r.motion_detected,
+                "occupancy_status": r.occupancy_status,
+                "current_raw": r.current_raw,
+                "current_a": r.current_a,
+                "voltage_v": r.voltage_v,
+                "power_w": r.power_w,
+                "energy_wh_delta": r.energy_wh_delta,
+                "comfort_score": r.comfort_score,
+                "dht_valid": r.dht_valid,
+                "ldr_valid": r.ldr_valid,
+                "sound_valid": r.sound_valid,
+                "current_valid": r.current_valid,
+                "data_quality_status": r.data_quality_status,
+                "validation_notes": r.validation_notes,
+            }
+            for r in rows
+        ],
+    }
+
+
+@app.get("/api/v1/occupancy")
+def get_occupancy(
+    classroom_code: str | None = None,
+    mode: Literal["LIVE", "DEMO"] | None = None,
+    limit: int = Query(default=100, ge=1, le=1000),
+    db: Session = Depends(get_db),
+):
+    m = _active_mode(db, mode)
+    classroom = _resolve_classroom(db, classroom_code)
+    status, last_motion = get_mode_occupancy_state(db, classroom.id, m)
+    records = (
+        db.query(OccupancyRecord)
+        .filter(OccupancyRecord.classroom_id == classroom.id, OccupancyRecord.mode == m)
+        .order_by(OccupancyRecord.started_at.desc(), OccupancyRecord.id.desc())
+        .limit(limit)
+        .all()
+    )
+    return {
+        "mode": m,
+        "classroom_code": classroom.code,
+        "current_status": status,
+        "last_motion_at": last_motion.isoformat() if last_motion else None,
+        "timeout_sec": classroom.occupancy_timeout_sec,
+        "note": "PIR sensor detects human movement/presence, not exact student headcount.",
+        "history": [
+            {
+                "id": rec.id,
+                "status": rec.status,
+                "started_at": rec.started_at.isoformat(),
+                "ended_at": rec.ended_at.isoformat() if rec.ended_at else None,
+                "last_motion_at": rec.last_motion_at.isoformat() if rec.last_motion_at else None,
+                "duration_sec": rec.duration_sec,
+                "trigger_source": rec.trigger_source,
+            }
+            for rec in records
+        ],
+    }
+
+
+@app.get("/api/v1/energy")
+def get_energy_analytics(
+    classroom_code: str | None = None,
+    mode: Literal["LIVE", "DEMO"] | None = None,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    limit: int = Query(default=500, ge=1, le=5000),
+    db: Session = Depends(get_db),
+):
+    m = _active_mode(db, mode)
+    classroom = _resolve_classroom(db, classroom_code)
+    q = db.query(EnergyConsumption).filter(
+        EnergyConsumption.classroom_id == classroom.id,
+        EnergyConsumption.mode == m,
+    )
+    if start:
+        q = q.filter(EnergyConsumption.recorded_at >= start)
+    if end:
+        q = q.filter(EnergyConsumption.recorded_at <= end)
+
+    rows = q.order_by(EnergyConsumption.recorded_at.desc(), EnergyConsumption.id.desc()).limit(limit).all()
+    rows = list(reversed(rows))
+
+    now = datetime.utcnow()
+    today_start = datetime(now.year, now.month, now.day)
+    week_start = today_start - timedelta(days=7)
+
+    daily_kwh = (
+        db.query(func.coalesce(func.sum(EnergyConsumption.energy_kwh_interval), 0.0))
+        .filter(
+            EnergyConsumption.classroom_id == classroom.id,
+            EnergyConsumption.mode == m,
+            EnergyConsumption.recorded_at >= today_start,
+        )
+        .scalar()
+    )
+    weekly_kwh = (
+        db.query(func.coalesce(func.sum(EnergyConsumption.energy_kwh_interval), 0.0))
+        .filter(
+            EnergyConsumption.classroom_id == classroom.id,
+            EnergyConsumption.mode == m,
+            EnergyConsumption.recorded_at >= week_start,
+        )
+        .scalar()
+    )
+
+    latest = rows[-1] if rows else None
+    return {
+        "mode": m,
+        "classroom_code": classroom.code,
+        "nominal_voltage_v": classroom.nominal_voltage_v,
+        "supply_type": classroom.supply_type,
+        "latest": {
+            "current_a": latest.current_a if latest else None,
+            "voltage_v": latest.voltage_v if latest else None,
+            "power_w": latest.power_w if latest else None,
+            "cumulative_kwh": latest.cumulative_kwh if latest else 0.0,
+            "recorded_at": latest.recorded_at.isoformat() if latest else None,
+        },
+        "today_kwh": round(float(daily_kwh or 0.0), 6),
+        "last_7d_kwh": round(float(weekly_kwh or 0.0), 6),
+        "series": [
+            {
+                "id": r.id,
+                "recorded_at": r.recorded_at.isoformat(),
+                "current_a": r.current_a,
+                "voltage_v": r.voltage_v,
+                "power_w": r.power_w,
+                "energy_kwh_interval": r.energy_kwh_interval,
+                "cumulative_kwh": r.cumulative_kwh,
+                "is_occupied": r.is_occupied,
+                "anomaly_score": r.anomaly_score,
+                "is_anomaly": r.is_anomaly,
+                "ai_status": r.ai_status,
+                "anomaly_reason": r.anomaly_reason,
+            }
+            for r in rows
+        ],
+    }
+
+
+@app.get("/api/v1/anomalies")
+def get_anomalies(
+    classroom_code: str | None = None,
+    mode: Literal["LIVE", "DEMO"] | None = None,
+    db: Session = Depends(get_db),
+):
+    m = _active_mode(db, mode)
+    classroom = _resolve_classroom(db, classroom_code)
+    min_samples = int(get_system_setting(db, "ai_min_samples", str(get_settings().min_samples_for_ai)))
+
+    valid_count = (
+        db.query(EnergyConsumption)
+        .filter(
+            EnergyConsumption.classroom_id == classroom.id,
+            EnergyConsumption.mode == m,
+            EnergyConsumption.power_w.isnot(None),
+        )
+        .count()
+    )
+    anomalies = (
+        db.query(EnergyConsumption)
+        .filter(
+            EnergyConsumption.classroom_id == classroom.id,
+            EnergyConsumption.mode == m,
+            EnergyConsumption.is_anomaly.is_(True),
+        )
+        .order_by(EnergyConsumption.recorded_at.desc())
+        .limit(200)
+        .all()
+    )
+    return {
+        "mode": m,
+        "classroom_code": classroom.code,
+        "model": "Scikit-learn IsolationForest",
+        "valid_samples": valid_count,
+        "min_samples_required": min_samples,
+        "model_ready": valid_count >= min_samples,
+        "anomalies": [
+            {
+                "id": a.id,
+                "recorded_at": a.recorded_at.isoformat(),
+                "power_w": a.power_w,
+                "current_a": a.current_a,
+                "is_occupied": a.is_occupied,
+                "anomaly_score": a.anomaly_score,
+                "reason": a.anomaly_reason,
+            }
+            for a in anomalies
+        ],
+    }
+
+
+@app.post("/api/v1/anomalies/retrain")
+def trigger_retrain(
+    classroom_code: str | None = None,
+    mode: Literal["LIVE", "DEMO"] | None = None,
+    db: Session = Depends(get_db),
+):
+    m = _active_mode(db, mode)
+    classroom = _resolve_classroom(db, classroom_code)
+    min_samples = int(get_system_setting(db, "ai_min_samples", str(get_settings().min_samples_for_ai)))
+    contamination = float(get_system_setting(db, "ai_contamination", str(get_settings().ai_contamination)))
+    return retrain_and_score_history(db, classroom, mode=m, min_samples=min_samples, contamination=contamination)
+
+
+@app.get("/api/v1/comfort")
+def get_comfort_analysis(
+    classroom_code: str | None = None,
+    mode: Literal["LIVE", "DEMO"] | None = None,
+    db: Session = Depends(get_db),
+):
+    m = _active_mode(db, mode)
+    classroom = _resolve_classroom(db, classroom_code)
+    latest = (
+        db.query(SensorReading)
+        .filter(SensorReading.classroom_id == classroom.id, SensorReading.mode == m)
+        .order_by(SensorReading.recorded_at.desc(), SensorReading.id.desc())
+        .first()
+    )
+    if not latest:
+        return {
+            "mode": m,
+            "classroom_code": classroom.code,
+            "overall_score": None,
+            "status": "UNAVAILABLE",
+            "temp_score": None,
+            "humidity_score": None,
+            "light_score": None,
+            "weights": {"temperature": 0.45, "humidity": 0.30, "light": 0.25},
+            "suggestions": ["No sensor readings received yet in this mode."],
+            "disclaimer": COMFORT_DISCLAIMER,
+        }
+
+    breakdown = compute_comfort_score(
+        classroom=classroom,
+        temperature_c=latest.temperature_c if latest.dht_valid else None,
+        humidity_pct=latest.humidity_pct if latest.dht_valid else None,
+        ldr_raw=latest.ldr_raw if latest.ldr_valid else None,
+        estimated_lux=latest.estimated_lux if latest.ldr_valid else None,
+    )
+    return {
+        "mode": m,
+        "classroom_code": classroom.code,
+        "recorded_at": latest.recorded_at.isoformat(),
+        "overall_score": breakdown.overall_score,
+        "status": breakdown.status,
+        "temp_score": breakdown.temp_score,
+        "humidity_score": breakdown.humidity_score,
+        "light_score": breakdown.light_score,
+        "weights": breakdown.weights,
+        "suggestions": breakdown.suggestions,
+        "disclaimer": breakdown.disclaimer,
+        "inputs": {
+            "temperature_c": latest.temperature_c,
+            "humidity_pct": latest.humidity_pct,
+            "ldr_raw": latest.ldr_raw,
+            "estimated_lux": latest.estimated_lux,
+        },
+    }
+
+
+@app.get("/api/v1/recommendations")
+def get_recommendations(
+    classroom_code: str | None = None,
+    mode: Literal["LIVE", "DEMO"] | None = None,
+    include_dismissed: bool = False,
+    db: Session = Depends(get_db),
+):
+    m = _active_mode(db, mode)
+    classroom = _resolve_classroom(db, classroom_code)
+    q = db.query(Recommendation).filter(
+        Recommendation.classroom_id == classroom.id,
+        Recommendation.mode == m,
+    )
+    if not include_dismissed:
+        q = q.filter(Recommendation.is_dismissed.is_(False))
+    rows = q.order_by(Recommendation.updated_at.desc()).limit(100).all()
+    return {
+        "mode": m,
+        "recommendations": [
+            {
+                "id": r.id,
+                "rule_code": r.rule_code,
+                "category": r.category,
+                "priority": r.priority,
+                "title": r.title,
+                "description": r.description,
+                "evidence_summary": r.evidence_summary,
+                "estimated_impact": r.estimated_impact,
+                "is_dismissed": r.is_dismissed,
+                "updated_at": r.updated_at.isoformat(),
+            }
+            for r in rows
+        ],
+    }
+
+
+@app.post("/api/v1/recommendations/{rec_id}/dismiss")
+def dismiss_recommendation(rec_id: int, db: Session = Depends(get_db)):
+    rec = db.query(Recommendation).filter(Recommendation.id == rec_id).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Recommendation not found")
+    rec.is_dismissed = True
+    return {"status": "dismissed", "id": rec_id}
+
+
+@app.get("/api/v1/alerts")
+def get_alerts(
+    mode: Literal["LIVE", "DEMO"] | None = None,
+    category: str | None = None,
+    include_resolved: bool = True,
+    db: Session = Depends(get_db),
+):
+    m = _active_mode(db, mode)
+    q = db.query(Alert).filter(Alert.mode == m)
+    if category and category != "ALL":
+        q = q.filter(Alert.category == category)
+    if not include_resolved:
+        q = q.filter(Alert.is_resolved.is_(False))
+    rows = q.order_by(Alert.created_at.desc(), Alert.id.desc()).limit(200).all()
+    return {
+        "mode": m,
+        "unread_count": sum(1 for a in rows if not a.is_read and not a.is_resolved),
+        "alerts": [
+            {
+                "id": a.id,
+                "classroom_id": a.classroom_id,
+                "device_id": a.device_id,
+                "category": a.category,
+                "severity": a.severity,
+                "rule_code": a.rule_code,
+                "title": a.title,
+                "description": a.description,
+                "suggested_action": a.suggested_action,
+                "is_read": a.is_read,
+                "is_resolved": a.is_resolved,
+                "created_at": a.created_at.isoformat(),
+                "resolved_at": a.resolved_at.isoformat() if a.resolved_at else None,
+            }
+            for a in rows
+        ],
+    }
+
+
+@app.post("/api/v1/alerts/{alert_id}/read")
+def mark_alert_read(alert_id: int, is_read: bool = True, db: Session = Depends(get_db)):
+    alert = db.query(Alert).filter(Alert.id == alert_id).first()
+    if not alert:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    alert.is_read = is_read
+    return {"status": "updated", "id": alert_id, "is_read": is_read}
+
+
+@app.post("/api/v1/alerts/mark-all-read")
+def mark_all_alerts_read(mode: Literal["LIVE", "DEMO"] | None = None, db: Session = Depends(get_db)):
+    m = _active_mode(db, mode)
+    db.query(Alert).filter(Alert.mode == m, Alert.is_read.is_(False)).update({"is_read": True})
+    return {"status": "ok", "mode": m}
+
+
+@app.post("/api/v1/alerts/{alert_id}/resolve")
+def resolve_alert(alert_id: int, db: Session = Depends(get_db)):
+    alert = db.query(Alert).filter(Alert.id == alert_id).first()
+    if not alert:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    alert.is_resolved = True
+    alert.is_read = True
+    alert.resolved_at = datetime.utcnow()
+    return {"status": "resolved", "id": alert_id}
+
+
+@app.get("/api/v1/devices")
+def get_devices(mode: Literal["LIVE", "DEMO"] | None = None, db: Session = Depends(get_db)):
+    m = _active_mode(db, mode)
+    rows = db.query(Device).filter(Device.mode == m).all()
+    if not rows and m == "LIVE":
+        rows = db.query(Device).filter(Device.mode == "LIVE").all()
+    return {
+        "mode": m,
+        "sensor_specs": {k: vars(v) for k, v in CURRENT_SENSOR_SPECS.items()},
+        "devices": [
+            {
+                "device_id": d.device_id,
+                "classroom_id": d.classroom_id,
+                "board_type": d.board_type,
+                "firmware_version": d.firmware_version,
+                "current_sensor_model": d.current_sensor_model,
+                "current_zero_offset_mv": d.current_zero_offset_mv,
+                "ldr_mode": d.ldr_mode,
+                "sound_mode": d.sound_mode,
+                "wifi_ssid": d.wifi_ssid,
+                "wifi_rssi": d.wifi_rssi,
+                "ip_address": d.ip_address,
+                "uptime_sec": d.uptime_sec,
+                "last_seen_at": d.last_seen_at.isoformat() if d.last_seen_at else None,
+                "last_telemetry_at": d.last_telemetry_at.isoformat() if d.last_telemetry_at else None,
+                "connection_status": d.connection_status,
+                "dht_status": d.dht_status,
+                "ldr_status": d.ldr_status,
+                "pir_status": d.pir_status,
+                "sound_status": d.sound_status,
+                "current_sensor_status": d.current_sensor_status,
+                "pin_config": d.pin_config_json,
+                "diagnostics": d.diagnostics_json,
+                "mode": d.mode,
+            }
+            for d in rows
+        ],
+    }
+
+
+# ------------------------------------------------------------------------------
+# Settings, Mode Switching, & DEMO Mode Endpoints
+# ------------------------------------------------------------------------------
+
+@app.get("/api/v1/settings")
+def get_all_settings(classroom_code: str | None = None, db: Session = Depends(get_db)):
+    classroom = _resolve_classroom(db, classroom_code)
+    sys_rows = db.query(SystemSetting).all()
+    return {
+        "system_settings": {r.setting_key: r.setting_value for r in sys_rows},
+        "classroom": {
+            "code": classroom.code,
+            "name": classroom.name,
+            "building": classroom.building,
+            "floor": classroom.floor,
+            "capacity": classroom.capacity,
+            "nominal_voltage_v": classroom.nominal_voltage_v,
+            "supply_type": classroom.supply_type,
+            "power_factor": classroom.power_factor,
+            "standby_power_threshold_w": classroom.standby_power_threshold_w,
+            "comfort_temp_min": classroom.comfort_temp_min,
+            "comfort_temp_max": classroom.comfort_temp_max,
+            "comfort_humidity_min": classroom.comfort_humidity_min,
+            "comfort_humidity_max": classroom.comfort_humidity_max,
+            "comfort_lux_min": classroom.comfort_lux_min,
+            "ldr_raw_min": classroom.ldr_raw_min,
+            "noise_raw_threshold": classroom.noise_raw_threshold,
+            "noise_db_threshold": classroom.noise_db_threshold,
+            "occupancy_timeout_sec": classroom.occupancy_timeout_sec,
+        },
+        "current_sensor_models": {k: vars(v) for k, v in CURRENT_SENSOR_SPECS.items()},
+    }
+
+
+@app.post("/api/v1/settings/mode")
+def set_app_mode(req: ModeUpdateRequest, db: Session = Depends(get_db)):
+    row = db.query(SystemSetting).filter(SystemSetting.setting_key == "app_mode").first()
+    if not row:
+        row = SystemSetting(setting_key="app_mode", setting_value=req.mode)
+        db.add(row)
+    else:
+        row.setting_value = req.mode
+    return {"status": "ok", "app_mode": req.mode}
+
+
+@app.put("/api/v1/settings/classroom/{classroom_code}")
+def update_classroom_settings(
+    classroom_code: str,
+    req: ClassroomUpdateRequest,
+    db: Session = Depends(get_db),
+):
+    classroom = _resolve_classroom(db, classroom_code)
+    updates = req.model_dump(exclude_none=True)
+    for field_name, val in updates.items():
+        setattr(classroom, field_name, val)
+    return {"status": "updated", "classroom_code": classroom.code}
+
+
+@app.post("/api/v1/demo/seed")
+def seed_demo_data(classroom_code: str = "CR-101", count: int = 48, db: Session = Depends(get_db)):
+    """Populate realistic DEMO baseline readings strictly under mode='DEMO'."""
+    classroom = _resolve_classroom(db, classroom_code)
+    created = seed_demo_baseline(db, classroom, process_telemetry, count=count)
+    return {"status": "ok", "mode": "DEMO", "created_records": created}
+
+
+@app.post("/api/v1/demo/trigger")
+def trigger_demo_scenario(req: DemoScenarioRequest, db: Session = Depends(get_db)):
+    """Generate one or more live simulated ticks in DEMO mode without touching LIVE data."""
+    classroom = _resolve_classroom(db, req.classroom_code)
+    results = []
+    base_time = datetime.utcnow()
+    for i in range(req.ticks):
+        ts = base_time + timedelta(seconds=i * 5)
+        payload = build_demo_payload(classroom, req.scenario, ts)
+        res = process_telemetry(db, payload, mode="DEMO", commit_each=False)
+        results.append(res)
+    return {"status": "ok", "mode": "DEMO", "scenario": req.scenario, "count": len(results), "latest": results[-1]}
+
+
+@app.delete("/api/v1/demo/reset")
+def reset_demo_data(db: Session = Depends(get_db)):
+    """Clear all DEMO records without affecting any LIVE hardware telemetry."""
+    db.query(EnergyConsumption).filter(EnergyConsumption.mode == "DEMO").delete()
+    db.query(SensorReading).filter(SensorReading.mode == "DEMO").delete()
+    db.query(OccupancyRecord).filter(OccupancyRecord.mode == "DEMO").delete()
+    db.query(Alert).filter(Alert.mode == "DEMO").delete()
+    db.query(Recommendation).filter(Recommendation.mode == "DEMO").delete()
+    db.query(Device).filter(Device.mode == "DEMO").delete()
+    return {"status": "reset", "mode": "DEMO"}
