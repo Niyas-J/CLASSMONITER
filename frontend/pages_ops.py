@@ -9,6 +9,7 @@ import pandas as pd
 import streamlit as st
 
 from frontend.api_client import api_delete, api_get, api_post, api_put
+from frontend.hardware_widget import render_usb_and_device_connector
 from frontend.styles import kpi_card, page_header, status_pill
 
 
@@ -101,12 +102,72 @@ def render_recommendations(mode: str, classroom_code: str) -> None:
 # ==============================================================================
 
 def render_hardware(mode: str, classroom_code: str) -> None:
-    page_header("Hardware Connection & Setup", "ESP32 connection status, sensor availability, current readings, and GPIO wiring")
+    page_header("Live Hardware Connection & Component Scanner", "Auto-detect plugged-in USB devices, cameras, and sensors, and map any connected component")
 
+    col_scan1, col_scan2 = st.columns([3, 1])
+    with col_scan2:
+        if st.button("Scan Live Hardware", type="primary", width="stretch"):
+            st.rerun()
+
+    scan = api_get("/api/v1/hardware/scan", {"classroom_code": classroom_code})
     live_devs = api_get("/api/v1/devices", {"mode": "LIVE"}).get("devices", [])
     health = api_get("/api/v1/health")
     live_readings = api_get("/api/v1/readings", {"classroom_code": classroom_code, "mode": "LIVE", "limit": 1}).get("readings", [])
     latest_live = live_readings[-1] if live_readings else None
+
+    st.markdown("#### 1. Live USB & Browser Camera Auto-Connect")
+    usb_ports = scan.get("usb_ports", [])
+    if scan.get("usb_scan_supported"):
+        if usb_ports:
+            st.success(
+                "Detected USB Port(s) on Host: "
+                + ", ".join(f"`{u['port']}` ({u['description']})" for u in usb_ports)
+            )
+        else:
+            st.info("No USB serial COM ports currently detected on host. Plug in your ESP32 via USB and click **Scan Live Hardware**.")
+
+    render_usb_and_device_connector(classroom_code)
+
+    st.markdown("#### 2. Detected Components Status")
+    st.dataframe(pd.DataFrame(scan.get("components", [])), width="stretch", hide_index=True)
+
+    st.markdown("#### 3. Connect / Map Any Component to Classroom")
+    with st.form("bind_component_form"):
+        b1, b2, b3 = st.columns(3)
+        dht_opts = ["DHT11", "DHT22", "NOT_CONNECTED"]
+        role_opts = ["PIR", "SOUND", "LDR", "NOT_CONNECTED"]
+        curr_opts = ["ACS712_5A", "ACS712_20A", "ACS712_30A", "SCT013_30A", "INA219_DC", "UNCONFIGURED"]
+        with b1:
+            bind_dev_id = st.text_input("ESP32 Device ID", value=scan.get("device_id", "ESP32_CLASSROOM_01"))
+            cur_dht = scan.get("dht_model", "DHT11")
+            bind_dht = st.selectbox("Temp & Humidity Sensor", dht_opts, index=dht_opts.index(cur_dht) if cur_dht in dht_opts else 0)
+        with b2:
+            cur_role = scan.get("lm393_role", "PIR")
+            bind_role = st.selectbox("Digital Pin (LM393 / GPIO 27) Role", role_opts, index=role_opts.index(cur_role) if cur_role in role_opts else 0)
+            cur_curr = scan.get("current_sensor_model", "ACS712_5A")
+            bind_curr = st.selectbox("Current Sensor Model", curr_opts, index=curr_opts.index(cur_curr) if cur_curr in curr_opts else 0)
+        with b3:
+            pins = scan.get("pin_config") or {}
+            pin_dht = st.number_input("DHT GPIO Pin", 1, 39, int(pins.get("dht_gpio", pins.get("dht11_gpio", 4))))
+            pin_dig = st.number_input("LM393 / PIR GPIO Pin", 1, 39, int(pins.get("lm393_gpio", pins.get("pir_gpio", 27))))
+            pin_cur = st.number_input("Current Sensor ADC1 GPIO Pin", 32, 39, int(pins.get("current_gpio", pins.get("acs712_gpio", 34))))
+
+        if st.form_submit_button("Connect & Save Component Mapping", type="primary"):
+            res = api_post(
+                "/api/v1/hardware/component/bind",
+                {
+                    "classroom_code": classroom_code,
+                    "device_id": bind_dev_id.strip() or "ESP32_CLASSROOM_01",
+                    "dht_model": bind_dht,
+                    "lm393_role": bind_role,
+                    "current_sensor_model": bind_curr,
+                    "ldr_mode": "DIGITAL" if bind_role == "LDR" else "ANALOG",
+                    "sound_mode": "DIGITAL" if bind_role == "SOUND" else "ANALOG",
+                    "pin_config": {"dht_gpio": int(pin_dht), "lm393_gpio": int(pin_dig), "current_gpio": int(pin_cur)},
+                },
+            )
+            st.success(f"Connected components on `{res['device_id']}`: DHT={res['dht_model']}, Digital={res['lm393_role']}, Current={res['current_sensor_model']}")
+            st.rerun()
 
     st.info(
         "**Diagnostic Distinction:** Software communication status (HTTP/Wi-Fi heartbeats and ADC rail checks) "
@@ -130,68 +191,19 @@ def render_hardware(mode: str, classroom_code: str) -> None:
         last_tx = _fmt_ts(primary.get("last_telemetry_at")) if primary else "—"
         kpi_card("Last Data Received", last_tx, f"IP: {primary.get('ip_address') or '—' if primary else '—'}", status_pill("Telemetry", "slate"))
 
-    st.markdown("#### Individual Sensor Availability & Latest LIVE Readings")
-    if not primary or primary["connection_status"] == "NEVER_CONNECTED":
-        st.warning("Physical ESP32 has not transmitted to `/api/v1/telemetry` yet. Showing expected sensor slots below:")
-
-    sensor_rows = [
-        {
-            "Sensor": "DHT22 (Temperature & Humidity)",
-            "GPIO Pin": "GPIO 4 (Digital)",
-            "Status": (primary["dht_status"] if primary and primary["dht_status"] != "UNKNOWN" else "NOT CONNECTED"),
-            "Verification Basis": "Hardware-reported NaN/timeout check",
-            "Latest LIVE Reading": (
-                f"{latest_live['temperature_c']} °C, {latest_live['humidity_pct']} %"
-                if latest_live and latest_live["dht_valid"]
-                else "NOT CONNECTED"
+    st.markdown("#### Latest LIVE Readings")
+    if latest_live:
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {"Component": scan.get("dht_model", "DHT11"), "Reading": f"{latest_live['temperature_c']} °C, {latest_live['humidity_pct']} %" if latest_live["dht_valid"] else "NOT CONNECTED"},
+                    {"Component": f"Digital ({scan.get('lm393_role', 'PIR')})", "Reading": f"Active={latest_live['motion_detected']} | LDR={latest_live['ldr_raw']} | Sound={latest_live['sound_raw']}"},
+                    {"Component": scan.get("current_sensor_model", "ACS712_5A"), "Reading": f"{latest_live['current_a']} A ({latest_live['power_w']} W)" if latest_live["current_valid"] and latest_live["current_a"] is not None else "NOT CONFIGURED"},
+                ]
             ),
-        },
-        {
-            "Sensor": "LDR (Light Intensity)",
-            "GPIO Pin": "GPIO 34 (ADC1) / GPIO 25 (DO)",
-            "Status": (primary["ldr_status"] if primary and primary["ldr_status"] != "UNKNOWN" else "NOT CONNECTED"),
-            "Verification Basis": "Software-inferred ADC signal range check",
-            "Latest LIVE Reading": (
-                f"ADC {latest_live['ldr_raw']} ({latest_live['ldr_mode']})"
-                if latest_live and latest_live["ldr_valid"]
-                else "NOT CONNECTED"
-            ),
-        },
-        {
-            "Sensor": "PIR Motion Sensor",
-            "GPIO Pin": "GPIO 27 (Digital IN)",
-            "Status": (primary["pir_status"] if primary and primary["pir_status"] != "UNKNOWN" else "NOT CONNECTED"),
-            "Verification Basis": "Software-observed digital pulse (idle LOW cannot prove wiring)",
-            "Latest LIVE Reading": (
-                f"{'Motion Detected' if latest_live['motion_detected'] else 'No Motion'} ({latest_live['occupancy_status']})"
-                if latest_live
-                else "NOT CONNECTED"
-            ),
-        },
-        {
-            "Sensor": "Sound Sensor",
-            "GPIO Pin": "GPIO 35 (ADC1) / GPIO 26 (DO)",
-            "Status": (primary["sound_status"] if primary and primary["sound_status"] != "UNKNOWN" else "NOT CONNECTED"),
-            "Verification Basis": "Software-inferred ADC envelope check",
-            "Latest LIVE Reading": (
-                f"ADC {latest_live['sound_raw']} ({latest_live['sound_mode']})"
-                if latest_live and latest_live["sound_valid"]
-                else "NOT CONNECTED"
-            ),
-        },
-        {
-            "Sensor": f"Current Sensor ({primary['current_sensor_model'] if primary else 'UNCONFIGURED'})",
-            "GPIO Pin": "GPIO 32 (ADC1) / I2C 21,22",
-            "Status": (primary["current_sensor_status"] if primary and primary["current_sensor_status"] != "UNKNOWN" else "NOT CONFIGURED"),
-            "Verification Basis": "Firmware model + zero-current offset calibration",
-            "Latest LIVE Reading": (
-                f"{latest_live['current_a']} A ({latest_live['power_w']} W)"
-                if latest_live and latest_live["current_valid"] and latest_live["current_a"] is not None
-                else "NOT CONFIGURED"
-            ),
-        },
-    ]
-    st.dataframe(pd.DataFrame(sensor_rows), width="stretch", hide_index=True)
+            width="stretch",
+            hide_index=True,
+        )
 
     st.markdown("#### Wiring & Safety Instructions")
     st.markdown(

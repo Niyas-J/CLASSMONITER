@@ -35,6 +35,7 @@ from backend.schemas import (
     DemoScenarioRequest,
     DeviceRegisterRequest,
     FlatTelemetryPayload,
+    HardwareComponentBindRequest,
     HeartbeatPayload,
     ModeUpdateRequest,
     SystemTariffRequest,
@@ -182,7 +183,8 @@ def ingest_live_telemetry(raw_body: dict = Body(...), db: Session = Depends(get_
         payload = TelemetryPayload.model_validate(raw_body)
     else:
         flat = FlatTelemetryPayload.model_validate(raw_body)
-        payload = normalize_flat_payload(flat)
+        lm393_role = get_system_setting(db, "lm393_role", "PIR").upper()
+        payload = normalize_flat_payload(flat, lm393_role=lm393_role)
 
     # Auto-activate LIVE mode in dashboard when physical hardware sends telemetry
     mode_row = db.query(SystemSetting).filter(SystemSetting.setting_key == "app_mode").first()
@@ -1311,3 +1313,140 @@ def reset_camera_samples(
     """Clear stored camera training samples and model."""
     classroom = _resolve_classroom(db, classroom_code)
     return reset_camera_training(db, classroom)
+
+
+# ------------------------------------------------------------------------------
+# Live Hardware Auto-Detection & Component Binding Endpoints
+# ------------------------------------------------------------------------------
+
+@app.get("/api/v1/hardware/scan")
+def scan_live_hardware(
+    classroom_code: str | None = None,
+    db: Session = Depends(get_db),
+):
+    """Scan local USB serial ports, active ESP32 telemetry, and per-component detection status."""
+    classroom = _resolve_classroom(db, classroom_code)
+
+    usb_ports: list[dict] = []
+    usb_scan_supported = True
+    try:
+        import serial.tools.list_ports
+
+        for p in serial.tools.list_ports.comports():
+            desc = f"{p.description or ''} {p.manufacturer or ''} {p.hwid or ''}".lower()
+            esp_likely = any(k in desc for k in ("cp210", "ch340", "ch910", "silicon labs", "uart", "esp32", "jtag", "usb serial"))
+            usb_ports.append(
+                {
+                    "port": p.device,
+                    "description": p.description or "USB Serial Device",
+                    "manufacturer": p.manufacturer or "Unknown",
+                    "esp32_likely": esp_likely,
+                }
+            )
+    except ImportError:
+        usb_scan_supported = False
+
+    dev = (
+        db.query(Device)
+        .filter(Device.classroom_id == classroom.id, Device.mode == "LIVE")
+        .order_by(Device.last_seen_at.desc())
+        .first()
+    )
+    latest_live = (
+        db.query(SensorReading)
+        .filter(SensorReading.classroom_id == classroom.id, SensorReading.mode == "LIVE")
+        .order_by(SensorReading.recorded_at.desc(), SensorReading.id.desc())
+        .first()
+    )
+    cam_status = get_camera_model_status(db, classroom)
+    dht_model = get_system_setting(db, "dht_model", "DHT11")
+    lm393_role = get_system_setting(db, "lm393_role", "PIR")
+
+    esp_online = bool(dev and dev.connection_status == "ONLINE")
+    components = [
+        {
+            "component": "ESP32 Microcontroller",
+            "detected": esp_online or any(u["esp32_likely"] for u in usb_ports),
+            "status": dev.connection_status if dev else ("USB_DETECTED" if usb_ports else "NOT DETECTED"),
+            "connection": f"Wi-Fi ({dev.ip_address})" if esp_online and dev and dev.ip_address else (usb_ports[0]["port"] if usb_ports else "Unplugged"),
+            "configured_model": dev.board_type if dev else "ESP32-DevKit-V1",
+        },
+        {
+            "component": f"Temperature & Humidity ({dht_model})",
+            "detected": bool(latest_live and latest_live.dht_valid),
+            "status": dev.dht_status if dev and dev.dht_status != "UNKNOWN" else "NOT DETECTED",
+            "connection": "GPIO 4 (Digital)",
+            "configured_model": dht_model,
+        },
+        {
+            "component": f"Digital / Presence Sensor ({lm393_role})",
+            "detected": bool(latest_live and (latest_live.ldr_valid or latest_live.sound_valid or latest_live.motion_detected)),
+            "status": (dev.pir_status if dev and dev.pir_status != "UNKNOWN" else "NOT DETECTED"),
+            "connection": "GPIO 27 (Digital)",
+            "configured_model": f"LM393 -> {lm393_role}",
+        },
+        {
+            "component": f"Current Sensor ({dev.current_sensor_model if dev else 'ACS712_5A'})",
+            "detected": bool(latest_live and latest_live.current_valid and latest_live.current_a is not None),
+            "status": dev.current_sensor_status if dev and dev.current_sensor_status != "UNKNOWN" else "NOT CONFIGURED",
+            "connection": "GPIO 34 / GPIO 32 (ADC1)",
+            "configured_model": dev.current_sensor_model if dev else "ACS712_5A",
+        },
+        {
+            "component": "Live Classroom Camera",
+            "detected": cam_status["trained"] or (cam_status["empty_samples"] + cam_status["present_samples"] > 0),
+            "status": "TRAINED" if cam_status["trained"] else "BROWSER_READY",
+            "connection": "Browser Webcam / USB Cam",
+            "configured_model": "COCO-SSD + RandomForest",
+        },
+    ]
+
+    return {
+        "classroom_code": classroom.code,
+        "usb_scan_supported": usb_scan_supported,
+        "usb_ports": usb_ports,
+        "dht_model": dht_model,
+        "lm393_role": lm393_role,
+        "device_id": dev.device_id if dev else "ESP32_CLASSROOM_01",
+        "current_sensor_model": dev.current_sensor_model if dev else "ACS712_5A",
+        "ldr_mode": dev.ldr_mode if dev else "ANALOG",
+        "sound_mode": dev.sound_mode if dev else "DIGITAL",
+        "pin_config": dev.pin_config_json if dev and dev.pin_config_json else {"dht_gpio": 4, "lm393_gpio": 27, "current_gpio": 34},
+        "components": components,
+    }
+
+
+@app.post("/api/v1/hardware/component/bind")
+def bind_hardware_component(
+    req: HardwareComponentBindRequest,
+    db: Session = Depends(get_db),
+):
+    """Connect and configure any detected component role, model, and GPIO pins."""
+    classroom = _resolve_classroom(db, req.classroom_code)
+    dev = db.query(Device).filter(Device.device_id == req.device_id).first()
+    if not dev:
+        dev = Device(device_id=req.device_id, classroom_id=classroom.id, mode="LIVE")
+        db.add(dev)
+
+    dev.classroom_id = classroom.id
+    dev.current_sensor_model = req.current_sensor_model
+    dev.ldr_mode = req.ldr_mode
+    dev.sound_mode = req.sound_mode
+    if req.pin_config is not None:
+        dev.pin_config_json = req.pin_config
+
+    for k, v in [("dht_model", req.dht_model), ("lm393_role", req.lm393_role)]:
+        row = db.query(SystemSetting).filter(SystemSetting.setting_key == k).first()
+        if not row:
+            db.add(SystemSetting(setting_key=k, setting_value=v))
+        else:
+            row.setting_value = v
+
+    return {
+        "status": "bound",
+        "classroom_code": classroom.code,
+        "device_id": dev.device_id,
+        "dht_model": req.dht_model,
+        "lm393_role": req.lm393_role,
+        "current_sensor_model": req.current_sensor_model,
+    }

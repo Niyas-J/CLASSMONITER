@@ -390,3 +390,25 @@ def test_camera_training_and_presence_text_trigger(client):
     assert det_res["model_used"] == "TRAINED_RANDOM_FOREST"
     assert det_res["teacher_notification"] is not None
     assert det_res["teacher_notification"]["event_type"] == "STUDENTS_PRESENT"
+
+
+def test_live_hardware_scan_and_component_bind(client):
+    bind_res = client.post(
+        "/api/v1/hardware/component/bind",
+        json={
+            "classroom_code": "CR-101",
+            "device_id": "ESP32_CLASSROOM_01",
+            "dht_model": "DHT11",
+            "lm393_role": "SOUND",
+            "current_sensor_model": "ACS712_5A",
+            "ldr_mode": "ANALOG",
+            "sound_mode": "DIGITAL",
+        },
+    )
+    assert bind_res.status_code == 200
+    assert bind_res.json()["lm393_role"] == "SOUND"
+
+    scan = client.get("/api/v1/hardware/scan", params={"classroom_code": "CR-101"}).json()
+    assert scan["dht_model"] == "DHT11"
+    assert scan["lm393_role"] == "SOUND"
+    assert len(scan["components"]) == 5

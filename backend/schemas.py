@@ -120,7 +120,7 @@ class FlatTelemetryPayload(BaseModel):
     recorded_at: datetime | None = None
 
 
-def normalize_flat_payload(flat: FlatTelemetryPayload) -> TelemetryPayload:
+def normalize_flat_payload(flat: FlatTelemetryPayload, lm393_role: str = "PIR") -> TelemetryPayload:
     """Convert a flat ESP32 JSON payload into the canonical TelemetryPayload."""
     hum = flat.humidity_percent if flat.humidity_percent is not None else flat.humidity_pct
     dht_ok = flat.temperature_c is not None and hum is not None
@@ -136,22 +136,27 @@ def normalize_flat_payload(flat: FlatTelemetryPayload) -> TelemetryPayload:
         else:
             curr_status = "NOT_CONNECTED"
 
-    # Map LM393 digital comparator (and/or optional analog LDR/Sound/PIR)
+    # Map LM393 digital comparator to its configured component role (PIR, SOUND, or LDR)
     if flat.ldr_raw is not None:
         ldr_payload = LDRPayload(mode="ANALOG", raw_adc=flat.ldr_raw)
-    elif flat.lm393_digital is not None:
+    elif flat.lm393_digital is not None and lm393_role == "LDR":
         ldr_payload = LDRPayload(mode="DIGITAL", digital_state=bool(flat.lm393_digital))
     else:
         ldr_payload = LDRPayload(mode="ANALOG", raw_adc=None)
 
     if flat.sound_raw is not None:
         sound_payload = SoundPayload(mode="ANALOG", raw_adc=flat.sound_raw)
-    elif flat.lm393_digital is not None:
+    elif flat.lm393_digital is not None and lm393_role == "SOUND":
         sound_payload = SoundPayload(mode="DIGITAL", digital_state=bool(flat.lm393_digital))
     else:
         sound_payload = SoundPayload(mode="ANALOG", raw_adc=None)
 
-    motion_bool = bool(flat.pir_motion) if flat.pir_motion is not None else bool(flat.lm393_digital)
+    if flat.pir_motion is not None:
+        motion_bool = bool(flat.pir_motion)
+    elif flat.lm393_digital is not None and lm393_role == "PIR":
+        motion_bool = bool(flat.lm393_digital)
+    else:
+        motion_bool = False
 
     return TelemetryPayload(
         device_id=flat.device_id,
@@ -350,3 +355,23 @@ class CameraDetectRequest(BaseModel):
     image_base64: str | None = None
     persons_detected: int | None = Field(default=None, ge=0, le=500)
     send_alert: bool = True
+
+
+class HardwareComponentBindRequest(BaseModel):
+    """Connect / map a detected hardware component to a classroom device slot."""
+
+    classroom_code: str = "CR-101"
+    device_id: str = "ESP32_CLASSROOM_01"
+    dht_model: Literal["DHT11", "DHT22", "NOT_CONNECTED"] = "DHT11"
+    lm393_role: Literal["PIR", "SOUND", "LDR", "NOT_CONNECTED"] = "PIR"
+    current_sensor_model: Literal[
+        "ACS712_5A",
+        "ACS712_20A",
+        "ACS712_30A",
+        "SCT013_30A",
+        "INA219_DC",
+        "UNCONFIGURED",
+    ] = "ACS712_5A"
+    ldr_mode: Literal["ANALOG", "DIGITAL"] = "ANALOG"
+    sound_mode: Literal["ANALOG", "DIGITAL"] = "DIGITAL"
+    pin_config: dict[str, int] | None = None

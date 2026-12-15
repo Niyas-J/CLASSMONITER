@@ -443,24 +443,60 @@
       }
 
       else if (activePage === "hardware") {
-        const [devs, health] = await Promise.all([apiGet("/api/v1/devices?mode=LIVE"), apiGet("/api/v1/health")]);
+        const [scan, devs, health] = await Promise.all([
+          apiGet(`/api/v1/hardware/scan?classroom_code=${classroomCode}`),
+          apiGet("/api/v1/devices?mode=LIVE"),
+          apiGet("/api/v1/health")
+        ]);
         const d = (devs.devices || [])[0];
-        root.innerHTML = `<h2 class="page-title">Hardware Connection &amp; Setup</h2><p class="page-sub">ESP32 Wi-Fi connectivity, sensor diagnostics, and GPIO wiring</p>
-          <div class="alert-box">API Endpoint for ESP32 HTTP POST: <span class="mono">${location.origin}/api/v1/telemetry</span> (Header: <span class="mono">X-API-Key</span>)</div>
+        const usbTxt = (scan.usb_ports || []).length
+          ? scan.usb_ports.map(u => `${u.port} (${u.description})`).join(", ")
+          : (scan.usb_scan_supported ? "No host USB COM ports detected" : "Use Browser USB Connect below (Cloud/Vercel)");
+
+        root.innerHTML = `<h2 class="page-title">Live Hardware Connection &amp; Component Scanner</h2><p class="page-sub">Scan detected components, connect ESP32 via USB/Wi-Fi, and map connected sensors</p>
+          <div style="margin-bottom:12px;display:flex;gap:8px;align-items:center;">
+            <button class="btn btn-primary" onclick="renderPage()">Scan Live Hardware</button>
+            <span class="card-sub" style="margin:0;">${usbTxt}</span>
+          </div>
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-label" style="margin-bottom:8px;">Direct Browser USB Connect (Web Serial API — Chrome / Edge)</div>
+            <div id="browserCamList" class="card-sub" style="margin-bottom:8px;">Scanning cameras...</div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
+              <input id="usbApiKey" type="password" placeholder="Enter ESP32 X-API-Key" style="padding:7px;border:1px solid var(--border);border-radius:6px;width:220px;"/>
+              <button class="btn btn-primary" onclick="connectBrowserUsb()">Connect USB Device</button>
+              <span id="browserUsbState" class="card-sub" style="margin:0;">Not connected</span>
+            </div>
+            <pre id="browserUsbLog" style="background:#F7F8FA;border:1px solid var(--border);border-radius:8px;padding:8px;font-size:12px;max-height:90px;overflow:auto;margin:0;">Plug in ESP32 via USB and click Connect USB Device.</pre>
+          </div>
+
+          <div class="section-title">Detected Components</div>
+          <div class="card" style="margin-bottom:14px;"><table><thead><tr><th>Component</th><th>Detected</th><th>Status</th><th>Connection</th><th>Model</th></tr></thead>
+            <tbody>${(scan.components || []).map(c => `<tr><td><b>${c.component}</b></td><td>${c.detected ? pill("DETECTED", "green") : pill("NOT DETECTED", "slate")}</td><td>${c.status}</td><td class="mono">${c.connection}</td><td>${c.configured_model}</td></tr>`).join("")}</tbody></table></div>
+
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-label" style="margin-bottom:10px;">Connect / Map Any Component</div>
+            <div class="grid-3">
+              <div><label class="card-label">ESP32 Device ID</label><br/><input id="bindDevId" value="${scan.device_id}" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:6px;"/></div>
+              <div><label class="card-label">DHT Sensor</label><br/><select id="bindDht" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:6px;">
+                ${["DHT11","DHT22","NOT_CONNECTED"].map(o => `<option value="${o}" ${scan.dht_model===o?"selected":""}>${o}</option>`).join("")}
+              </select></div>
+              <div><label class="card-label">LM393 / Digital Pin Role</label><br/><select id="bindRole" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:6px;">
+                ${["PIR","SOUND","LDR","NOT_CONNECTED"].map(o => `<option value="${o}" ${scan.lm393_role===o?"selected":""}>${o}</option>`).join("")}
+              </select></div>
+              <div><label class="card-label">Current Sensor</label><br/><select id="bindCurr" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:6px;">
+                ${["ACS712_5A","ACS712_20A","ACS712_30A","SCT013_30A","INA219_DC","UNCONFIGURED"].map(o => `<option value="${o}" ${scan.current_sensor_model===o?"selected":""}>${o}</option>`).join("")}
+              </select></div>
+            </div>
+            <button class="btn btn-primary" onclick="bindComponentsNow()">Connect &amp; Save Component Mapping</button>
+          </div>
+
           <div class="grid-4">
             <div class="card"><div class="card-label">ESP32 Status</div><div class="card-val">${d ? d.connection_status : "NEVER_CONNECTED"}</div><div class="card-sub">${d ? d.device_id : "NOT CONFIGURED"}</div></div>
             <div class="card"><div class="card-label">Wi-Fi</div><div class="card-val">${d && d.wifi_ssid ? d.wifi_ssid : "NOT CONNECTED"}</div><div class="card-sub">RSSI: ${d && d.wifi_rssi != null ? d.wifi_rssi + " dBm" : "—"}</div></div>
             <div class="card"><div class="card-label">Backend &amp; DB</div><div class="card-val">${health.status.toUpperCase()}</div><div class="card-sub">${health.database}</div></div>
             <div class="card"><div class="card-label">Last Transmission</div><div class="card-val" style="font-size:1rem;">${d ? fmtTs(d.last_telemetry_at) : "—"}</div></div>
-          </div>
-          <div class="card"><table><thead><tr><th>Component</th><th>GPIO Pin</th><th>Status</th></tr></thead>
-            <tbody>
-              <tr><td>DHT11 / DHT22</td><td class="mono">GPIO 4 (Digital)</td><td>${d ? d.dht_status : "NOT CONNECTED"}</td></tr>
-              <tr><td>LM393 / LDR</td><td class="mono">GPIO 27 / GPIO 34</td><td>${d ? d.ldr_status : "NOT CONNECTED"}</td></tr>
-              <tr><td>PIR Motion / Camera</td><td class="mono">GPIO 27 / Webcam</td><td>${d ? d.pir_status : "NOT CONNECTED"}</td></tr>
-              <tr><td>Sound Sensor</td><td class="mono">GPIO 35 / GPIO 26</td><td>${d ? d.sound_status : "NOT CONNECTED"}</td></tr>
-              <tr><td>ACS712 Current</td><td class="mono">GPIO 34 / GPIO 32</td><td>${d ? d.current_sensor_status : "NOT CONFIGURED"}</td></tr>
-            </tbody></table></div>`;
+          </div>`;
+        scanBrowserCameras();
       }
 
       else if (activePage === "settings") {
@@ -615,6 +651,80 @@
       if (phone) body.teacher_phone = phone;
       await apiPost("/api/v1/notifications/settings", body);
       await refreshAll();
+    }
+
+    async function bindComponentsNow() {
+      const role = document.getElementById("bindRole").value;
+      await apiPost("/api/v1/hardware/component/bind", {
+        classroom_code: classroomCode,
+        device_id: document.getElementById("bindDevId").value.trim() || "ESP32_CLASSROOM_01",
+        dht_model: document.getElementById("bindDht").value,
+        lm393_role: role,
+        current_sensor_model: document.getElementById("bindCurr").value,
+        ldr_mode: role === "LDR" ? "DIGITAL" : "ANALOG",
+        sound_mode: role === "SOUND" ? "DIGITAL" : "ANALOG"
+      });
+      await renderPage();
+    }
+
+    async function scanBrowserCameras() {
+      const el = document.getElementById("browserCamList");
+      if (!el || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      const cams = devs.filter(d => d.kind === "videoinput");
+      el.innerHTML = cams.length
+        ? `<b>Detected Cameras (${cams.length}):</b> ${cams.map((c, i) => c.label || `Camera #${i+1}`).join(", ")}`
+        : "<b>Detected Cameras:</b> None";
+    }
+
+    async function connectBrowserUsb() {
+      if (!("serial" in navigator)) return alert("Web Serial requires Chrome or Edge.");
+      try {
+        const port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 115200 });
+        document.getElementById("browserUsbState").innerHTML = pill("USB Connected", "green");
+        const decoder = new TextDecoderStream();
+        port.readable.pipeTo(decoder.writable);
+        const reader = decoder.readable.getReader();
+        let carry = "", buf = [];
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          carry += value || "";
+          const lines = carry.split(/\r?\n/);
+          carry = lines.pop() || "";
+          for (const raw of lines) {
+            const line = raw.trim();
+            if (!line) continue;
+            let obj = null;
+            if (line.startsWith("{") && line.endsWith("}")) {
+              try { obj = JSON.parse(line); } catch (e) {}
+            } else {
+              buf.push(line);
+              if (line.includes("ACS712 Output:") || buf.length >= 10) {
+                const j = buf.join("\n"); buf = [];
+                if (j.includes("SMART CLASSROOM READINGS") || j.includes("ACS712")) {
+                  obj = { device_id: "ESP32_CLASSROOM_01", classroom_code: classroomCode, mode: "LIVE" };
+                  const mT = j.match(/Temperature:\s*([-+]?\d+(?:\.\d+)?)/); if (mT) obj.temperature_c = parseFloat(mT[1]);
+                  const mH = j.match(/Humidity:\s*([-+]?\d+(?:\.\d+)?)/); if (mH) obj.humidity_percent = parseFloat(mH[1]);
+                  const mL = j.match(/LM393 Digital:\s*(\d+)/); if (mL) obj.lm393_digital = parseInt(mL[1]);
+                  const mA = j.match(/ACS712 ADC:\s*(\d+)/); if (mA) obj.acs712_adc_raw = parseInt(mA[1]);
+                  const mV = j.match(/ACS712 Output:\s*([-+]?\d+(?:\.\d+)?)/); if (mV) obj.acs712_output_voltage = parseFloat(mV[1]);
+                }
+              }
+            }
+            if (obj) {
+              const key = document.getElementById("usbApiKey").value.trim() || "change-this-to-a-strong-device-key";
+              const r = await fetch("/api/v1/telemetry", { method: "POST", headers: { "Content-Type": "application/json", "X-API-Key": key }, body: JSON.stringify(obj) });
+              const logEl = document.getElementById("browserUsbLog");
+              if (logEl) logEl.textContent = `[POST ${r.status}] ${JSON.stringify(obj)}`;
+            }
+          }
+        }
+      } catch (e) {
+        const el = document.getElementById("browserUsbLog");
+        if (el) el.textContent = "USB Error: " + e.message;
+      }
     }
 
     refreshAll().catch(err => {
