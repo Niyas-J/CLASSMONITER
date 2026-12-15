@@ -86,7 +86,7 @@ def main() -> None:
         if unread > 0:
             st.warning(f"{unread} unread alert(s)")
 
-        auto_refresh = st.checkbox("Auto-refresh (2s)", value=(mode == "LIVE"))
+        auto_refresh = st.checkbox("Auto-refresh (2s)", value=False)
         if st.button("Refresh", width="stretch"):
             st.rerun()
 

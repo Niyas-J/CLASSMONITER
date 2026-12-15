@@ -210,7 +210,23 @@ CREATE TABLE IF NOT EXISTS anomaly_records (
     INDEX idx_anom_lookup (classroom_id, mode, detected_at)
 ) ENGINE=InnoDB;
 
--- 9. System Settings (Key-Value Store)
+-- 9. Teacher SMS / WhatsApp Notification Logs
+CREATE TABLE IF NOT EXISTS notification_logs (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    classroom_id INT NOT NULL,
+    event_type VARCHAR(48) NOT NULL,
+    channel VARCHAR(32) NOT NULL,
+    recipient_masked VARCHAR(64) NOT NULL,
+    message_body TEXT NOT NULL,
+    delivery_status VARCHAR(32) NOT NULL,
+    provider_response VARCHAR(500) NULL,
+    mode ENUM('LIVE', 'DEMO') NOT NULL DEFAULT 'LIVE',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_notif_classroom FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE,
+    INDEX idx_notif_lookup (classroom_id, mode, created_at)
+) ENGINE=InnoDB;
+
+-- 10. System Settings (Key-Value Store)
 CREATE TABLE IF NOT EXISTS system_settings (
     setting_key VARCHAR(64) PRIMARY KEY,
     setting_value VARCHAR(512) NOT NULL,

@@ -322,6 +322,24 @@ class AnomalyRecord(Base):
     mode = Column(Enum("LIVE", "DEMO", name="anom_mode_enum"), nullable=False, default="LIVE")
 
 
+class NotificationLog(Base):
+    """Audit log of teacher SMS / WhatsApp presence and free-classroom notifications."""
+
+    __tablename__ = "notification_logs"
+    __table_args__ = (Index("idx_notif_lookup", "classroom_id", "mode", "created_at"),)
+
+    id = Column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    classroom_id = Column(Integer, ForeignKey("classrooms.id", ondelete="CASCADE"), nullable=False)
+    event_type = Column(String(48), nullable=False)  # CLASSROOM_FREE | STUDENTS_PRESENT | IDLE_ENERGY_WASTE | MANUAL_TEST
+    channel = Column(String(32), nullable=False)
+    recipient_masked = Column(String(64), nullable=False)
+    message_body = Column(Text, nullable=False)
+    delivery_status = Column(String(32), nullable=False)  # SENT | FAILED | NOT_CONFIGURED | DEMO_LOGGED
+    provider_response = Column(String(500), nullable=True)
+    mode = Column(Enum("LIVE", "DEMO", name="notif_mode_enum"), nullable=False, default="LIVE")
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class SystemSetting(Base):
     """Persistent system-wide settings such as active mode (LIVE vs DEMO)."""
 

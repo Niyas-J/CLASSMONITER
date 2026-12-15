@@ -17,7 +17,8 @@ from backend.services.alerts import evaluate_alerts
 from backend.services.anomaly_detection import evaluate_energy_anomaly
 from backend.services.comfort import compute_comfort_score
 from backend.services.energy import compute_electrical_metrics
-from backend.services.occupancy import update_occupancy_state
+from backend.services.notifications import dispatch_teacher_notification
+from backend.services.occupancy import get_mode_occupancy_state, update_occupancy_state
 from backend.services.recommendations import evaluate_recommendations
 from backend.services.validation import validate_telemetry
 
@@ -65,6 +66,7 @@ def process_telemetry(
     payload: TelemetryPayload,
     mode: str = "LIVE",
     commit_each: bool = True,
+    notify: bool = True,
 ) -> dict:
     """Validate, store, analyze, and alert on a single telemetry packet."""
     settings = get_settings()
@@ -130,6 +132,7 @@ def process_telemetry(
     device.mode = mode
 
     # Occupancy state machine
+    prev_occ, _ = get_mode_occupancy_state(db, classroom.id, mode)
     occ_status = update_occupancy_state(
         db,
         classroom=classroom,
@@ -251,6 +254,26 @@ def process_telemetry(
         now=now,
         mode=mode,
     )
+
+    # Automatic Teacher SMS / WhatsApp Notification on occupancy transitions or idle waste
+    if notify:
+        if prev_occ == "ACTIVE" and occ_status == "INACTIVE":
+            dispatch_teacher_notification(
+                db, classroom=classroom, event_type="CLASSROOM_FREE", now=now, mode=mode, power_w=power_w
+            )
+        elif prev_occ in ("INACTIVE", "UNKNOWN") and occ_status == "ACTIVE":
+            dispatch_teacher_notification(
+                db, classroom=classroom, event_type="STUDENTS_PRESENT", now=now, mode=mode, power_w=power_w
+            )
+        elif (
+            occ_status == "INACTIVE"
+            and val.current_valid
+            and power_w is not None
+            and power_w > float(classroom.standby_power_threshold_w or 1.5)
+        ):
+            dispatch_teacher_notification(
+                db, classroom=classroom, event_type="IDLE_ENERGY_WASTE", now=now, mode=mode, power_w=power_w
+            )
 
     if commit_each:
         db.commit()

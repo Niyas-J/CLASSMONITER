@@ -307,3 +307,28 @@ class AssistantQueryRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=500)
     classroom_code: str | None = None
     mode: Literal["LIVE", "DEMO"] | None = None
+
+
+class TeacherNotificationConfigRequest(BaseModel):
+    """Teacher SMS / WhatsApp alert configuration."""
+
+    teacher_name: str | None = Field(default=None, max_length=80)
+    teacher_phone: str | None = Field(default=None, max_length=32)
+    notify_channel: Literal[
+        "WHATSAPP_TWILIO",
+        "SMS_TWILIO",
+        "WHATSAPP_CALLMEBOT",
+        "WEBHOOK",
+        "DISABLED",
+    ] | None = None
+    notify_on_free: bool | None = None
+    notify_on_presence: bool | None = None
+    notify_on_idle_waste: bool | None = None
+    notify_cooldown_sec: int | None = Field(default=None, ge=10, le=86400)
+
+
+class TestNotificationRequest(BaseModel):
+    """Trigger an immediate test SMS / WhatsApp alert to the configured teacher."""
+
+    classroom_code: str = "CR-101"
+    event_type: Literal["CLASSROOM_FREE", "STUDENTS_PRESENT", "IDLE_ENERGY_WASTE", "MANUAL_TEST"] = "CLASSROOM_FREE"

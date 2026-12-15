@@ -290,3 +290,47 @@ def test_flat_esp32_payload_and_usb_text_parser(client):
     assert data["mode"] == "LIVE"
     assert data["power_w"] == pytest.approx(12.0, rel=0.05)  # |(2.685-2.5)/0.185| = 1.0A * 12V = 12W
     assert client.get("/api/v1/health").json()["active_mode"] == "LIVE"
+
+
+def test_teacher_sms_whatsapp_notifications_on_free_classroom(client):
+    # Configure teacher phone & preferences (secrets remain masked)
+    r_cfg = client.post(
+        "/api/v1/notifications/settings",
+        json={
+            "teacher_name": "Prof. Sharma",
+            "teacher_phone": "+919876543210",
+            "notify_channel": "WHATSAPP_TWILIO",
+            "notify_on_free": True,
+            "notify_on_presence": True,
+            "notify_cooldown_sec": 300,
+        },
+    )
+    assert r_cfg.status_code == 200
+
+    # Trigger ACTIVE -> INACTIVE transition (classroom becomes FREE)
+    t1 = datetime.utcnow() - timedelta(minutes=8)
+    client.post(
+        "/api/v1/telemetry",
+        json=_make_payload(motion=True, current_a=1.0, recorded_at=t1),
+        headers={"X-API-Key": "test-secret-key"},
+    )
+    t2 = t1 + timedelta(minutes=6)
+    client.post(
+        "/api/v1/telemetry",
+        json=_make_payload(motion=False, current_a=0.05, recorded_at=t2),
+        headers={"X-API-Key": "test-secret-key"},
+    )
+
+    notif_res = client.get("/api/v1/notifications", params={"mode": "LIVE"}).json()
+    assert notif_res["config"]["teacher_phone_masked"] == "+91******3210"
+    event_types = {log["event_type"] for log in notif_res["logs"]}
+    assert "CLASSROOM_FREE" in event_types
+
+    # Test manual test message endpoint (logs NOT_CONFIGURED cleanly when Twilio SID absent)
+    test_res = client.post(
+        "/api/v1/notifications/test",
+        json={"classroom_code": "CR-101", "event_type": "CLASSROOM_FREE"},
+    )
+    assert test_res.status_code == 200
+    assert test_res.json()["status"] == "NOT_CONFIGURED"
+    assert "FREE" in test_res.json()["message_body"]

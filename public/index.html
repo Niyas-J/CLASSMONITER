@@ -287,9 +287,9 @@
 
           <div class="section-title">B–E. Occupancy, Energy, Comfort &amp; AI Anomaly Summary</div>
           <div class="grid-4">
-            <div class="card"><div class="card-top"><span class="card-label">Classroom Occupancy</span>${pill(occ.current_status, occ.current_status === "ACTIVE" ? "green" : "amber")}</div>
-              <div class="card-val">${occ.current_status}</div>
-              <div class="card-sub">PIR: ${curr.motion_detected ? "Motion" : "Idle"} · Last: ${fmtTs(occ.last_motion_at)}</div></div>
+            <div class="card"><div class="card-top"><span class="card-label">Student Presence</span>${pill(occ.presence_label || occ.current_status, occ.current_status === "ACTIVE" ? "green" : "amber")}</div>
+              <div class="card-val">${occ.current_status === "ACTIVE" ? "PRESENT" : (occ.current_status === "INACTIVE" ? "FREE (EMPTY)" : "UNKNOWN")}</div>
+              <div class="card-sub">Today Active: ${occ.today_active_minutes ?? 0}m · Free: ${occ.today_free_minutes ?? 0}m</div></div>
             <div class="card"><div class="card-top"><span class="card-label">Energy Monitoring</span>${pill(curr.current_valid ? "Measured" : "Not Configured", curr.current_valid ? "blue" : "slate")}</div>
               <div class="card-val">${pVal}</div>
               <div class="card-sub">${energy.latest.current_a != null ? energy.latest.current_a.toFixed(3) + " A" : "—"} @ ${energy.nominal_voltage_v}V · ${energy.latest.cumulative_kwh.toFixed(4)} kWh</div></div>
@@ -341,13 +341,27 @@
       }
 
       else if (activePage === "occupancy") {
-        const occ = await apiGet(`/api/v1/occupancy?classroom_code=${classroomCode}&mode=${activeMode}`);
-        root.innerHTML = `<h2 class="page-title">Classroom Occupancy</h2><p class="page-sub">${occ.note}</p>
+        const [occ, notif] = await Promise.all([
+          apiGet(`/api/v1/occupancy?classroom_code=${classroomCode}&mode=${activeMode}`),
+          apiGet(`/api/v1/notifications?classroom_code=${classroomCode}&mode=${activeMode}&limit=15`)
+        ]);
+        const presVal = occ.current_status === "ACTIVE" ? "PRESENT" : (occ.current_status === "INACTIVE" ? "CLASSROOM FREE" : "UNKNOWN");
+        const cfgN = notif.config;
+        root.innerHTML = `<h2 class="page-title">Student Presence &amp; Teacher Alerts</h2><p class="page-sub">${occ.note}</p>
           <div class="grid-4">
-            <div class="card"><div class="card-label">Current Status</div><div class="card-val">${occ.current_status}</div></div>
-            <div class="card"><div class="card-label">Last Motion</div><div class="card-val" style="font-size:1.05rem;">${fmtTs(occ.last_motion_at)}</div></div>
-            <div class="card"><div class="card-label">Inactivity Timeout</div><div class="card-val">${occ.timeout_sec} s</div></div>
+            <div class="card"><div class="card-label">Student Presence</div><div class="card-val">${presVal}</div><div class="card-sub">${pill(occ.presence_label || occ.current_status, occ.current_status === "ACTIVE" ? "green" : "amber")}</div></div>
+            <div class="card"><div class="card-label">Today Active / Free</div><div class="card-val">${occ.today_active_minutes ?? 0}m / ${occ.today_free_minutes ?? 0}m</div></div>
+            <div class="card"><div class="card-label">Last Movement</div><div class="card-val" style="font-size:1.05rem;">${fmtTs(occ.last_motion_at)}</div></div>
+            <div class="card"><div class="card-label">Teacher SMS / WhatsApp</div><div class="card-val" style="font-size:1.05rem;">${cfgN.teacher_phone_masked}</div><div class="card-sub">${cfgN.notify_channel} · ${cfgN.provider_ready ? pill("Ready", "green") : pill("Setup Needed", "amber")}</div></div>
           </div>
+          <div style="margin-bottom:12px;">
+            <button class="btn btn-primary" onclick="sendTestTeacherMsg()">Send Test 'Classroom Free' Message</button>
+            <span id="testMsgResult" style="margin-left:10px;font-size:0.84rem;color:var(--muted);"></span>
+          </div>
+          <div class="section-title">Teacher Notification Log</div>
+          <div class="card" style="margin-bottom:14px;"><table><thead><tr><th>Time</th><th>Event</th><th>Channel</th><th>Recipient</th><th>Status</th><th>Message</th></tr></thead>
+            <tbody>${(notif.logs || []).map(l => `<tr><td class="mono">${fmtTs(l.created_at)}</td><td>${l.event_type}</td><td>${l.channel}</td><td class="mono">${l.recipient_masked}</td><td>${l.delivery_status}</td><td>${l.message_body}</td></tr>`).join("") || "<tr><td colspan='6'>No teacher notifications yet.</td></tr>"}</tbody></table></div>
+          <div class="section-title">Presence History</div>
           <div class="card"><table><thead><tr><th>Status</th><th>Started</th><th>Ended</th><th>Source</th></tr></thead>
             <tbody>${(occ.history || []).map(h => `<tr><td>${h.status}</td><td class="mono">${fmtTs(h.started_at)}</td><td class="mono">${fmtTs(h.ended_at)}</td><td>${h.trigger_source}</td></tr>`).join("")}</tbody></table></div>`;
       }
@@ -436,11 +450,29 @@
       }
 
       else if (activePage === "settings") {
-        root.innerHTML = `<h2 class="page-title">System Settings</h2><p class="page-sub">Switch operating mode and test DEMO scenarios</p>
+        const notif = await apiGet(`/api/v1/notifications?classroom_code=${classroomCode}&mode=${activeMode}`);
+        const cfgN = notif.config;
+        root.innerHTML = `<h2 class="page-title">System Settings</h2><p class="page-sub">Operating mode, teacher SMS/WhatsApp notifications, and DEMO scenarios</p>
           <div class="card" style="margin-bottom:14px;">
             <div class="card-label" style="margin-bottom:10px;">Operating Mode</div>
             <button class="btn ${activeMode === "LIVE" ? "btn-primary" : ""}" onclick="setMode('LIVE')">LIVE Mode (Real ESP32)</button>
             <button class="btn ${activeMode === "DEMO" ? "btn-primary" : ""}" onclick="setMode('DEMO')" style="margin-left:8px;">DEMO Mode (Simulation)</button>
+          </div>
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-label" style="margin-bottom:10px;">Teacher SMS / WhatsApp Alerts</div>
+            <div class="grid-2" style="margin-bottom:10px;">
+              <div><label class="card-label">Teacher Name</label><br/><input id="tName" value="${cfgN.teacher_name}" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:6px;"/></div>
+              <div><label class="card-label">Teacher Phone (+91...)</label><br/><input id="tPhone" placeholder="${cfgN.teacher_phone_masked}" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:6px;"/></div>
+              <div><label class="card-label">Channel</label><br/><select id="tChan" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:6px;">
+                ${["WHATSAPP_TWILIO","SMS_TWILIO","WHATSAPP_CALLMEBOT","WEBHOOK","DISABLED"].map(c => `<option value="${c}" ${cfgN.notify_channel===c?"selected":""}>${c}</option>`).join("")}
+              </select></div>
+              <div style="display:flex;flex-direction:column;gap:4px;font-size:0.84rem;justify-content:center;">
+                <label><input type="checkbox" id="tOnFree" ${cfgN.notify_on_free?"checked":""}/> Text teacher when Classroom is FREE</label>
+                <label><input type="checkbox" id="tOnPres" ${cfgN.notify_on_presence?"checked":""}/> Text teacher when Students Present</label>
+                <label><input type="checkbox" id="tOnWaste" ${cfgN.notify_on_idle_waste?"checked":""}/> Text teacher if Empty + Power ON</label>
+              </div>
+            </div>
+            <button class="btn btn-primary" onclick="saveTeacherSettings()">Save Teacher Settings</button>
           </div>
           ${activeMode === "DEMO" ? `<div class="card">
             <div class="card-label" style="margin-bottom:10px;">DEMO Scenario Triggers</div>
@@ -456,6 +488,25 @@
     async function setMode(mode) { await apiPost("/api/v1/settings/mode", { mode }); await refreshAll(); }
     async function triggerDemo(scenario) { await apiPost("/api/v1/demo/trigger", { classroom_code: classroomCode, scenario, ticks: 1 }); await refreshAll(); }
     async function retrainAI() { await apiPost(`/api/v1/anomalies/retrain?classroom_code=${classroomCode}&mode=${activeMode}`); await refreshAll(); }
+    async function sendTestTeacherMsg() {
+      const res = await apiPost("/api/v1/notifications/test", { classroom_code: classroomCode, event_type: "CLASSROOM_FREE" });
+      await renderPage();
+      const el = document.getElementById("testMsgResult");
+      if (el) el.textContent = `${res.status}: ${res.provider_response}`;
+    }
+    async function saveTeacherSettings() {
+      const body = {
+        teacher_name: document.getElementById("tName").value,
+        notify_channel: document.getElementById("tChan").value,
+        notify_on_free: document.getElementById("tOnFree").checked,
+        notify_on_presence: document.getElementById("tOnPres").checked,
+        notify_on_idle_waste: document.getElementById("tOnWaste").checked
+      };
+      const phone = document.getElementById("tPhone").value.trim();
+      if (phone) body.teacher_phone = phone;
+      await apiPost("/api/v1/notifications/settings", body);
+      await refreshAll();
+    }
 
     refreshAll().catch(err => {
       document.getElementById("content").innerHTML = `<div class="alert-box">Backend error: ${err.message}</div>`;

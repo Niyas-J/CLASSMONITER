@@ -140,7 +140,7 @@ def seed_demo_baseline(db: Session, classroom: Classroom, process_fn, count: int
             payload.sensors.sound.raw_adc = 650
             payload.sensors.sound.estimated_db = 33.0
 
-        process_fn(db, payload, mode="DEMO", commit_each=False)
+        process_fn(db, payload, mode="DEMO", commit_each=False, notify=False)
         created += 1
 
     # Ensure demo device exists

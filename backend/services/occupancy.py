@@ -7,7 +7,8 @@ State is tracked independently per mode ('LIVE' vs 'DEMO') so simulation never l
 from datetime import datetime
 from sqlalchemy.orm import Session
 
-from backend.models import Classroom, OccupancyRecord
+from backend.models import Classroom, OccupancyRecord, SensorReading
+from backend.services.notifications import dispatch_teacher_notification
 
 
 def get_mode_occupancy_state(db: Session, classroom_id: int, mode: str) -> tuple[str, datetime | None]:
@@ -108,4 +109,18 @@ def check_occupancy_timeouts(db: Session, now: datetime, mode: str) -> list[int]
         if elapsed >= int(classroom.occupancy_timeout_sec or 300):
             update_occupancy_state(db, classroom, motion_detected=False, event_time=now, mode=mode)
             transitioned_ids.append(classroom.id)
+            latest = (
+                db.query(SensorReading)
+                .filter(SensorReading.classroom_id == classroom.id, SensorReading.mode == mode)
+                .order_by(SensorReading.recorded_at.desc(), SensorReading.id.desc())
+                .first()
+            )
+            dispatch_teacher_notification(
+                db,
+                classroom=classroom,
+                event_type="CLASSROOM_FREE",
+                now=now,
+                mode=mode,
+                power_w=latest.power_w if latest else None,
+            )
     return transitioned_ids

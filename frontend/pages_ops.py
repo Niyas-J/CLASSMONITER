@@ -324,3 +324,45 @@ def render_settings(mode: str, classroom_code: str) -> None:
                 api_post("/api/v1/settings/system", {"ai_contamination": float(contam)})
                 st.success("Settings saved.")
                 st.rerun()
+
+    st.markdown("---")
+    st.markdown("#### Teacher SMS & WhatsApp Presence Notification Settings")
+    notif_cfg = api_get("/api/v1/notifications", {"classroom_code": classroom_code, "mode": mode})["config"]
+    channels = ["WHATSAPP_TWILIO", "SMS_TWILIO", "WHATSAPP_CALLMEBOT", "WEBHOOK", "DISABLED"]
+    cur_ch = notif_cfg["notify_channel"] if notif_cfg["notify_channel"] in channels else "WHATSAPP_TWILIO"
+
+    with st.form("teacher_notif_form"):
+        t1, t2, t3 = st.columns(3)
+        with t1:
+            t_name = st.text_input("Teacher Name", value=notif_cfg["teacher_name"])
+            t_phone = st.text_input(
+                "Teacher Phone (E.164 format, e.g. +919876543210)",
+                value="",
+                placeholder=f"Current: {notif_cfg['teacher_phone_masked']} (leave blank to keep)",
+            )
+        with t2:
+            t_chan = st.selectbox("Notification Channel", channels, index=channels.index(cur_ch))
+            t_cool = st.number_input("Alert Cooldown (seconds)", 10, 86400, int(notif_cfg["notify_cooldown_sec"]), step=30)
+        with t3:
+            on_free = st.checkbox("Send text when Classroom is FREE (No students)", value=notif_cfg["notify_on_free"])
+            on_pres = st.checkbox("Send text when Students Arrive (ACTIVE)", value=notif_cfg["notify_on_presence"])
+            on_waste = st.checkbox("Send alert if Empty + Electricity ON", value=notif_cfg["notify_on_idle_waste"])
+
+        st.caption(
+            "Provider credentials (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` or `CALLMEBOT_API_KEY`) "
+            "are read securely from `.env` (or Vercel Environment Variables) and never exposed in the UI."
+        )
+        if st.form_submit_button("Save Teacher Notification Settings", type="primary"):
+            payload = {
+                "teacher_name": t_name.strip() or "Class Teacher",
+                "notify_channel": t_chan,
+                "notify_on_free": on_free,
+                "notify_on_presence": on_pres,
+                "notify_on_idle_waste": on_waste,
+                "notify_cooldown_sec": int(t_cool),
+            }
+            if t_phone.strip():
+                payload["teacher_phone"] = t_phone.strip()
+            api_post("/api/v1/notifications/settings", payload)
+            st.success("Teacher notification settings saved.")
+            st.rerun()

@@ -111,12 +111,13 @@ def render_dashboard(mode: str, classroom_code: str) -> None:
 
     with s1:
         occ_st = occ_resp["current_status"]
+        pres_lbl = occ_resp.get("presence_label", occ_st)
         occ_tone = "green" if occ_st == "ACTIVE" else ("amber" if occ_st == "INACTIVE" else "slate")
         kpi_card(
-            "Classroom Occupancy",
-            occ_st,
-            f"PIR Motion: {'Detected' if curr['motion_detected'] else 'Idle'} · Last: {_fmt_ts(occ_resp['last_motion_at'])}",
-            status_pill(occ_st, occ_tone),
+            "Student Presence",
+            "PRESENT" if occ_st == "ACTIVE" else ("FREE (EMPTY)" if occ_st == "INACTIVE" else "UNKNOWN"),
+            f"Today Active: {occ_resp.get('today_active_minutes', 0):.0f}m · Free: {occ_resp.get('today_free_minutes', 0):.0f}m",
+            status_pill(pres_lbl, occ_tone),
         )
 
     with s2:
@@ -300,21 +301,34 @@ def render_live_monitoring(mode: str, classroom_code: str) -> None:
 # ==============================================================================
 
 def render_occupancy(mode: str, classroom_code: str) -> None:
-    page_header("Classroom Occupancy", "PIR motion presence detection and inactivity timeout history")
+    page_header("Student Presence & Teacher Alerts", "Real-time student presence tracking and automatic SMS / WhatsApp notifications to the teacher")
     occ = api_get("/api/v1/occupancy", {"classroom_code": classroom_code, "mode": mode})
     readings_resp = api_get("/api/v1/readings", {"classroom_code": classroom_code, "mode": mode, "limit": 120})
+    notif_resp = api_get("/api/v1/notifications", {"classroom_code": classroom_code, "mode": mode, "limit": 20})
 
     st.info(occ["note"])
 
     status = occ["current_status"]
+    pres_lbl = occ.get("presence_label", status)
     tone = "green" if status == "ACTIVE" else ("amber" if status == "INACTIVE" else "slate")
-    c1, c2, c3 = st.columns(3)
+    sess_min = round(occ.get("current_session_sec", 0) / 60.0, 1)
+
+    c1, c2, c3, c4 = st.columns(4)
     with c1:
-        kpi_card("Classroom Status", status, "ACTIVE when PIR detects motion", status_pill(status, tone))
+        kpi_card("Student Presence", "PRESENT" if status == "ACTIVE" else ("CLASSROOM FREE" if status == "INACTIVE" else "UNKNOWN"), f"Current state for {sess_min} min", status_pill(pres_lbl, tone))
     with c2:
-        kpi_card("Last Detected Movement", _fmt_ts(occ["last_motion_at"]), "Timestamp of latest PIR trigger", status_pill("PIR Sensor", "blue"))
+        kpi_card("Today's Presence Summary", f"{occ.get('today_active_minutes', 0):.0f} min", f"Free / Empty today: {occ.get('today_free_minutes', 0):.0f} min", status_pill("Today", "blue"))
     with c3:
-        kpi_card("Inactivity Timeout", f"{occ['timeout_sec']} s ({occ['timeout_sec']/60:.1f} min)", "Configurable in System Settings", status_pill("Timeout", "slate"))
+        kpi_card("Last Detected Movement", _fmt_ts(occ["last_motion_at"]), "Latest motion trigger timestamp", status_pill("Sensor", "blue"))
+    with c4:
+        cfg_n = notif_resp["config"]
+        n_ready = cfg_n["provider_ready"]
+        kpi_card(
+            "Teacher SMS / WhatsApp",
+            cfg_n["teacher_phone_masked"],
+            f"Channel: {cfg_n['notify_channel']} · Free Alert: {'ON' if cfg_n['notify_on_free'] else 'OFF'}",
+            status_pill("Ready" if n_ready else "Setup Needed", "green" if n_ready else "amber"),
+        )
 
     readings = readings_resp.get("readings", [])
     if readings:
@@ -328,16 +342,40 @@ def render_occupancy(mode: str, classroom_code: str) -> None:
                 mode="lines", line_shape="hv", fill="tozeroy",
                 line=dict(color="#16A34A", width=2),
                 fillcolor="rgba(22, 163, 74, 0.12)",
-                name="Occupancy",
+                name="Presence (1=Present, 0=Free)",
             )
         )
-        style_plotly(fig, height=250, y_title="State")
-        fig.update_yaxes(tickvals=[0, 1], ticktext=["INACTIVE", "ACTIVE"])
+        style_plotly(fig, height=240, y_title="Presence")
+        fig.update_yaxes(tickvals=[0, 1], ticktext=["FREE / NO STUDENTS", "STUDENTS PRESENT"])
         st.plotly_chart(fig, width="stretch")
+
+    # Teacher SMS / WhatsApp Notification Panel
+    st.markdown("#### Teacher SMS / WhatsApp Presence Notifications")
+    col_t1, col_t2 = st.columns([2, 1])
+    with col_t1:
+        if not notif_resp["config"]["provider_ready"]:
+            st.warning(
+                "To deliver real SMS or WhatsApp messages to the teacher's phone: "
+                "set the teacher's phone number in **System Settings** and add your **Twilio** or **CallMeBot** credentials in `.env`."
+            )
+    with col_t2:
+        if st.button("Send Test 'Classroom Free' Message", type="primary", width="stretch"):
+            res = api_post("/api/v1/notifications/test", {"classroom_code": classroom_code, "event_type": "CLASSROOM_FREE"})
+            if res["status"] == "SENT":
+                st.success(f"Sent via {res['channel']} to {res['recipient_masked']} ({res['provider_response']})")
+            else:
+                st.info(f"Logged ({res['status']}): {res['provider_response']}")
+            st.rerun()
+
+    logs = notif_resp.get("logs", [])
+    if logs:
+        st.dataframe(pd.DataFrame(logs), width="stretch", hide_index=True)
+    else:
+        st.caption("No teacher notifications dispatched yet. A message is generated automatically when the classroom transitions to FREE (no students).")
 
     history = occ.get("history", [])
     if history:
-        st.markdown("#### Occupancy History")
+        st.markdown("#### Occupancy Session History")
         st.dataframe(pd.DataFrame(history), width="stretch", hide_index=True)
     else:
         st.info("No occupancy history recorded yet.")

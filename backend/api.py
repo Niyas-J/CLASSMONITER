@@ -21,6 +21,7 @@ from backend.models import (
     Classroom,
     Device,
     EnergyConsumption,
+    NotificationLog,
     OccupancyRecord,
     Recommendation,
     SensorReading,
@@ -36,7 +37,9 @@ from backend.schemas import (
     HeartbeatPayload,
     ModeUpdateRequest,
     SystemTariffRequest,
+    TeacherNotificationConfigRequest,
     TelemetryPayload,
+    TestNotificationRequest,
     normalize_flat_payload,
 )
 from backend.services.alerts import check_offline_devices
@@ -47,6 +50,7 @@ from backend.services.efficiency import compute_energy_efficiency_score
 from backend.services.energy import CURRENT_SENSOR_SPECS
 from backend.services.executive import build_executive_overview
 from backend.services.ingestion import get_system_setting, process_telemetry
+from backend.services.notifications import dispatch_teacher_notification, mask_phone
 from backend.services.occupancy import check_occupancy_timeouts, get_mode_occupancy_state
 from backend.services.reports import export_report_csv, export_report_pdf, generate_report_data
 from backend.services.simulator import build_demo_payload, seed_demo_baseline
@@ -381,13 +385,39 @@ def get_occupancy(
         .limit(limit)
         .all()
     )
+    now = datetime.utcnow()
+    today_start = datetime(now.year, now.month, now.day)
+    active_sec_today = 0
+    free_sec_today = 0
+    for rec in records:
+        if rec.started_at >= today_start or (rec.ended_at and rec.ended_at >= today_start):
+            dur = rec.duration_sec if rec.duration_sec is not None else max(0, int((now - rec.started_at).total_seconds()))
+            if rec.status == "ACTIVE":
+                active_sec_today += dur
+            else:
+                free_sec_today += dur
+
+    current_session_sec = 0
+    if records and records[0].ended_at is None:
+        current_session_sec = max(0, int((now - records[0].started_at).total_seconds()))
+
+    presence_label = (
+        "STUDENTS PRESENT"
+        if status == "ACTIVE"
+        else ("CLASSROOM FREE (NO STUDENTS)" if status == "INACTIVE" else "UNKNOWN")
+    )
+
     return {
         "mode": m,
         "classroom_code": classroom.code,
         "current_status": status,
+        "presence_label": presence_label,
+        "current_session_sec": current_session_sec,
+        "today_active_minutes": round(active_sec_today / 60.0, 1),
+        "today_free_minutes": round(free_sec_today / 60.0, 1),
         "last_motion_at": last_motion.isoformat() if last_motion else None,
         "timeout_sec": classroom.occupancy_timeout_sec,
-        "note": "PIR sensor detects human movement/presence, not exact student headcount.",
+        "note": "PIR/motion sensors detect student presence/movement (ACTIVE vs FREE), not exact student headcount.",
         "history": [
             {
                 "id": rec.id,
@@ -838,6 +868,7 @@ def trigger_demo_scenario(req: DemoScenarioRequest, db: Session = Depends(get_db
 @app.delete("/api/v1/demo/reset")
 def reset_demo_data(db: Session = Depends(get_db)):
     """Clear all DEMO records without affecting any LIVE hardware telemetry."""
+    db.query(NotificationLog).filter(NotificationLog.mode == "DEMO").delete()
     db.query(AnomalyRecord).filter(AnomalyRecord.mode == "DEMO").delete()
     db.query(EnergyConsumption).filter(EnergyConsumption.mode == "DEMO").delete()
     db.query(SensorReading).filter(SensorReading.mode == "DEMO").delete()
@@ -1070,3 +1101,125 @@ def download_professional_report(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# ------------------------------------------------------------------------------
+# Teacher SMS & WhatsApp Presence Notification Endpoints
+# ------------------------------------------------------------------------------
+
+@app.get("/api/v1/notifications")
+def get_teacher_notifications(
+    classroom_code: str | None = None,
+    mode: Literal["LIVE", "DEMO"] | None = None,
+    limit: int = Query(default=30, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    """Return teacher SMS/WhatsApp settings (phone masked) and recent delivery logs."""
+    m = _active_mode(db, mode)
+    classroom = _resolve_classroom(db, classroom_code)
+    settings = get_settings()
+
+    phone_raw = get_system_setting(db, "teacher_phone", "")
+    channel = get_system_setting(db, "notify_channel", "WHATSAPP_TWILIO")
+    provider_ready = False
+    if channel in ("WHATSAPP_TWILIO", "SMS_TWILIO"):
+        provider_ready = bool(settings.twilio_account_sid and settings.twilio_auth_token and phone_raw)
+    elif channel == "WHATSAPP_CALLMEBOT":
+        provider_ready = bool(settings.callmebot_api_key and phone_raw)
+    elif channel == "WEBHOOK":
+        provider_ready = bool(settings.notification_webhook_url)
+
+    logs = (
+        db.query(NotificationLog)
+        .filter(NotificationLog.classroom_id == classroom.id, NotificationLog.mode == m)
+        .order_by(NotificationLog.created_at.desc(), NotificationLog.id.desc())
+        .limit(limit)
+        .all()
+    )
+    return {
+        "mode": m,
+        "classroom_code": classroom.code,
+        "config": {
+            "teacher_name": get_system_setting(db, "teacher_name", "Class Teacher"),
+            "teacher_phone_masked": mask_phone(phone_raw),
+            "teacher_phone_set": bool(phone_raw.strip()),
+            "notify_channel": channel,
+            "notify_on_free": get_system_setting(db, "notify_on_free", "true").lower() == "true",
+            "notify_on_presence": get_system_setting(db, "notify_on_presence", "false").lower() == "true",
+            "notify_on_idle_waste": get_system_setting(db, "notify_on_idle_waste", "true").lower() == "true",
+            "notify_cooldown_sec": int(get_system_setting(db, "notify_cooldown_sec", "300") or "300"),
+            "provider_ready": provider_ready,
+        },
+        "logs": [
+            {
+                "id": log.id,
+                "event_type": log.event_type,
+                "channel": log.channel,
+                "recipient_masked": log.recipient_masked,
+                "message_body": log.message_body,
+                "delivery_status": log.delivery_status,
+                "provider_response": log.provider_response,
+                "created_at": log.created_at.isoformat(),
+            }
+            for log in logs
+        ],
+    }
+
+
+@app.post("/api/v1/notifications/settings")
+def update_teacher_notification_settings(
+    req: TeacherNotificationConfigRequest,
+    db: Session = Depends(get_db),
+):
+    """Save teacher contact & SMS/WhatsApp trigger settings."""
+    updates = {
+        "teacher_name": req.teacher_name,
+        "teacher_phone": req.teacher_phone,
+        "notify_channel": req.notify_channel,
+        "notify_on_free": str(req.notify_on_free).lower() if req.notify_on_free is not None else None,
+        "notify_on_presence": str(req.notify_on_presence).lower() if req.notify_on_presence is not None else None,
+        "notify_on_idle_waste": str(req.notify_on_idle_waste).lower() if req.notify_on_idle_waste is not None else None,
+        "notify_cooldown_sec": str(req.notify_cooldown_sec) if req.notify_cooldown_sec is not None else None,
+    }
+    for k, v in updates.items():
+        if v is None:
+            continue
+        row = db.query(SystemSetting).filter(SystemSetting.setting_key == k).first()
+        if not row:
+            db.add(SystemSetting(setting_key=k, setting_value=v))
+        else:
+            row.setting_value = v
+    return {"status": "updated"}
+
+
+@app.post("/api/v1/notifications/test")
+def send_test_teacher_notification(
+    req: TestNotificationRequest,
+    db: Session = Depends(get_db),
+):
+    """Send an immediate test SMS / WhatsApp message to the configured teacher."""
+    m = _active_mode(db, None)
+    classroom = _resolve_classroom(db, req.classroom_code)
+    latest = (
+        db.query(SensorReading)
+        .filter(SensorReading.classroom_id == classroom.id, SensorReading.mode == m)
+        .order_by(SensorReading.recorded_at.desc(), SensorReading.id.desc())
+        .first()
+    )
+    entry = dispatch_teacher_notification(
+        db,
+        classroom=classroom,
+        event_type=req.event_type,
+        now=datetime.utcnow(),
+        mode=m,
+        power_w=latest.power_w if latest else None,
+        force_send=True,
+    )
+    db.flush()
+    return {
+        "status": entry.delivery_status if entry else "SKIPPED",
+        "channel": entry.channel if entry else "",
+        "recipient_masked": entry.recipient_masked if entry else "",
+        "message_body": entry.message_body if entry else "",
+        "provider_response": entry.provider_response if entry else "",
+    }

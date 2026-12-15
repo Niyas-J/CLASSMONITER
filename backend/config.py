@@ -27,6 +27,14 @@ class Settings(BaseSettings):
     min_samples_for_ai: int = 30
     ai_contamination: float = 0.05
 
+    # Teacher SMS / WhatsApp Notification Credentials (Optional)
+    twilio_account_sid: str | None = None
+    twilio_auth_token: str | None = None
+    twilio_from_number: str | None = None
+    twilio_whatsapp_from: str = "whatsapp:+14155238886"
+    callmebot_api_key: str | None = None
+    notification_webhook_url: str | None = None
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
