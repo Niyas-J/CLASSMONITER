@@ -129,7 +129,14 @@ def normalize_flat_payload(flat: FlatTelemetryPayload, lm393_role: str = "PIR") 
     computed_current_a = flat.current_a
     curr_status = "OK"
     if computed_current_a is None:
-        if flat.acs712_output_voltage is not None:
+        raw_adc_disconnected = flat.acs712_adc_raw is not None and int(flat.acs712_adc_raw) <= 20
+        volt_disconnected = (
+            flat.acs712_output_voltage is not None and float(flat.acs712_output_voltage) < 0.40
+        )
+        if raw_adc_disconnected or volt_disconnected:
+            computed_current_a = None
+            curr_status = "NOT_CONNECTED"
+        elif flat.acs712_output_voltage is not None:
             delta_v = abs(float(flat.acs712_output_voltage) - float(flat.current_zero_offset_v))
             raw_a = delta_v / float(flat.current_sensitivity_v_per_a)
             computed_current_a = 0.0 if raw_a < 0.04 else round(raw_a, 4)

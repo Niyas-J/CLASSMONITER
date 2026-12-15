@@ -412,3 +412,34 @@ def test_live_hardware_scan_and_component_bind(client):
     assert scan["dht_model"] == "DHT11"
     assert scan["lm393_role"] == "SOUND"
     assert len(scan["components"]) == 5
+
+
+def test_unconnected_adc_zero_and_online_device_priority(client):
+    # Grounded/unconnected ACS712 pin (adc_raw=0, output_voltage=0.0) must not fabricate current
+    r = client.post(
+        "/api/v1/telemetry",
+        json={
+            "device_id": "ESP32_CLASSROOM_01",
+            "mode": "LIVE",
+            "temperature_c": 28.5,
+            "humidity_percent": 80.0,
+            "lm393_digital": 0,
+            "acs712_adc_raw": 0,
+            "acs712_output_voltage": 0.0,
+            "wifi_ssid": "USB (COM9)",
+            "ip_address": "USB:COM9",
+        },
+        headers={"X-API-Key": "test-secret-key"},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["power_w"] is None
+
+    # /api/v1/summary must pick the active ONLINE USB device first instead of seeded NEVER_CONNECTED row
+    summary = client.get("/api/v1/summary", params={"mode": "LIVE"}).json()
+    assert summary["esp32_connection_status"] == "ONLINE"
+    assert summary["esp32_last_seen_at"] is not None
+
+    latest = client.get("/api/v1/readings", params={"classroom_code": "CR-101", "mode": "LIVE", "limit": 1}).json()["readings"][0]
+    assert latest["current_valid"] is False
+    assert latest["current_a"] is None

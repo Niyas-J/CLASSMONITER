@@ -166,6 +166,9 @@
     <button class="nav-btn" data-page="hardware">Hardware Connection</button>
     <button class="nav-btn" data-page="settings">System Settings</button>
     <div style="margin-top:auto;padding-top:12px;">
+      <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--muted);margin-bottom:8px;cursor:pointer;">
+        <input type="checkbox" id="autoLiveChk" checked /> Auto Live (2s)
+      </label>
       <button class="btn" style="width:100%;" onclick="refreshAll()">Refresh Data</button>
     </div>
   </aside>
@@ -714,10 +717,14 @@
               }
             }
             if (obj) {
-              const key = document.getElementById("usbApiKey").value.trim() || "change-this-to-a-strong-device-key";
+              const keyEl = document.getElementById("usbApiKey");
+              const key = (keyEl ? keyEl.value.trim() : "") || "change-this-to-a-strong-device-key";
+              obj.wifi_ssid = obj.wifi_ssid || "USB (Browser WebSerial)";
+              obj.ip_address = obj.ip_address || "USB:WebSerial";
               const r = await fetch("/api/v1/telemetry", { method: "POST", headers: { "Content-Type": "application/json", "X-API-Key": key }, body: JSON.stringify(obj) });
               const logEl = document.getElementById("browserUsbLog");
               if (logEl) logEl.textContent = `[POST ${r.status}] ${JSON.stringify(obj)}`;
+              if (r.ok) refreshAll().catch(() => {});
             }
           }
         }
@@ -726,6 +733,17 @@
         if (el) el.textContent = "USB Error: " + e.message;
       }
     }
+
+    let refreshBusy = false;
+    setInterval(() => {
+      const chk = document.getElementById("autoLiveChk");
+      if (!chk || !chk.checked || refreshBusy) return;
+      if (activePage === "settings") return;
+      if (activePage === "occupancy" && camStream) return;
+      if (document.activeElement && ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+      refreshBusy = true;
+      refreshAll().catch(() => {}).finally(() => { refreshBusy = false; });
+    }, 2000);
 
     refreshAll().catch(err => {
       document.getElementById("content").innerHTML = `<div class="alert-box">Backend error: ${err.message}</div>`;

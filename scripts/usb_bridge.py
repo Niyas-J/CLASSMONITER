@@ -43,15 +43,18 @@ def find_esp32_port() -> str | None:
 
 
 def _post_json(url: str, data: dict) -> tuple[int, str]:
-    resp = _session.post(url, json=data, timeout=3)
+    resp = _session.post(url, json=data, timeout=8)
     return resp.status_code, resp.text
 
 
-def dispatch_payload(data: dict) -> None:
+def dispatch_payload(data: dict, port: str | None = None) -> None:
     """Send telemetry fast to local backend and mirror to Vercel asynchronously if configured."""
     data.setdefault("device_id", "ESP32_CLASSROOM_01")
     data.setdefault("classroom_code", "CR-101")
     data.setdefault("mode", "LIVE")
+    if port:
+        data.setdefault("wifi_ssid", f"USB ({port})")
+        data.setdefault("ip_address", f"USB:{port}")
 
     t0 = time.perf_counter()
     try:
@@ -143,7 +146,7 @@ def run_usb_bridge() -> None:
                             if isinstance(data, dict) and (
                                 "device_id" in data or "temperature_c" in data or "sensors" in data
                             ):
-                                dispatch_payload(data)
+                                dispatch_payload(data, port=port)
                                 text_buf.clear()
                                 continue
                         except json.JSONDecodeError:
@@ -154,7 +157,7 @@ def run_usb_bridge() -> None:
                     if "ACS712 Output:" in line or len(text_buf) >= 10:
                         parsed = parse_text_block(text_buf)
                         if parsed:
-                            dispatch_payload(parsed)
+                            dispatch_payload(parsed, port=port)
                         text_buf.clear()
 
         except serial.SerialException as exc:

@@ -1,6 +1,5 @@
 """Main Streamlit Dashboard Entry Point — Clean 9-Page Navigation."""
 
-import time
 import streamlit as st
 
 from frontend.api_client import BackendAPIError, api_get
@@ -86,41 +85,54 @@ def main() -> None:
         if unread > 0:
             st.warning(f"{unread} unread alert(s)")
 
-        auto_refresh = st.checkbox("Auto-refresh (2s)", value=False)
+        auto_refresh = st.checkbox("Auto-refresh (2s)", value=(mode == "LIVE"))
         if st.button("Refresh", width="stretch"):
             st.rerun()
 
-    render_mode_banner(
-        mode=mode,
-        esp32_status=summary.get("esp32_connection_status", "NEVER_CONNECTED"),
-        last_seen=summary.get("esp32_last_seen_at"),
-    )
+    live_poll_pages = {
+        "Dashboard",
+        "Live Monitoring",
+        "Energy Monitoring",
+        "Comfort Analysis",
+        "AI Anomaly Detection",
+        "Smart Recommendations",
+        "Hardware Connection",
+    }
+    poll_interval = 2 if (auto_refresh and selected_page in live_poll_pages) else None
 
-    try:
-        if selected_page == "Dashboard":
-            render_dashboard(mode, selected_classroom)
-        elif selected_page == "Live Monitoring":
-            render_live_monitoring(mode, selected_classroom)
-        elif selected_page == "Occupancy":
-            render_occupancy(mode, selected_classroom)
-        elif selected_page == "Energy Monitoring":
-            render_energy(mode, selected_classroom)
-        elif selected_page == "Comfort Analysis":
-            render_comfort(mode, selected_classroom)
-        elif selected_page == "AI Anomaly Detection":
-            render_anomalies(mode, selected_classroom)
-        elif selected_page == "Smart Recommendations":
-            render_recommendations(mode, selected_classroom)
-        elif selected_page == "Hardware Connection":
-            render_hardware(mode, selected_classroom)
-        elif selected_page == "System Settings":
-            render_settings(mode, selected_classroom)
-    except BackendAPIError as exc:
-        st.error(f"Backend API communication error: {exc}")
+    @st.fragment(run_every=poll_interval)
+    def _render_live_view() -> None:
+        try:
+            curr_health = api_get("/api/v1/health")
+            curr_mode = curr_health.get("active_mode", mode)
+            curr_summary = api_get("/api/v1/summary", {"mode": curr_mode})
+            render_mode_banner(
+                mode=curr_mode,
+                esp32_status=curr_summary.get("esp32_connection_status", "NEVER_CONNECTED"),
+                last_seen=curr_summary.get("esp32_last_seen_at"),
+            )
+            if selected_page == "Dashboard":
+                render_dashboard(curr_mode, selected_classroom)
+            elif selected_page == "Live Monitoring":
+                render_live_monitoring(curr_mode, selected_classroom)
+            elif selected_page == "Occupancy":
+                render_occupancy(curr_mode, selected_classroom)
+            elif selected_page == "Energy Monitoring":
+                render_energy(curr_mode, selected_classroom)
+            elif selected_page == "Comfort Analysis":
+                render_comfort(curr_mode, selected_classroom)
+            elif selected_page == "AI Anomaly Detection":
+                render_anomalies(curr_mode, selected_classroom)
+            elif selected_page == "Smart Recommendations":
+                render_recommendations(curr_mode, selected_classroom)
+            elif selected_page == "Hardware Connection":
+                render_hardware(curr_mode, selected_classroom)
+            elif selected_page == "System Settings":
+                render_settings(curr_mode, selected_classroom)
+        except BackendAPIError as exc:
+            st.error(f"Backend API communication error: {exc}")
 
-    if auto_refresh:
-        time.sleep(2)
-        st.rerun()
+    _render_live_view()
 
 
 if __name__ == "__main__":

@@ -305,6 +305,10 @@ def get_overview_summary(
     devices = db.query(Device).filter(Device.mode == m).all()
     if not devices and m == "LIVE":
         devices = db.query(Device).filter(Device.mode == "LIVE").all()
+    devices.sort(
+        key=lambda d: (d.connection_status == "ONLINE", d.last_seen_at or datetime.min, d.id),
+        reverse=True,
+    )
 
     primary_device = devices[0] if devices else None
     return {
@@ -772,6 +776,10 @@ def get_devices(mode: Literal["LIVE", "DEMO"] | None = None, db: Session = Depen
     rows = db.query(Device).filter(Device.mode == m).all()
     if not rows and m == "LIVE":
         rows = db.query(Device).filter(Device.mode == "LIVE").all()
+    rows.sort(
+        key=lambda d: (d.connection_status == "ONLINE", d.last_seen_at or datetime.min, d.id),
+        reverse=True,
+    )
     return {
         "mode": m,
         "sensor_specs": {k: vars(v) for k, v in CURRENT_SENSOR_SPECS.items()},
