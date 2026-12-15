@@ -226,7 +226,18 @@ CREATE TABLE IF NOT EXISTS notification_logs (
     INDEX idx_notif_lookup (classroom_id, mode, created_at)
 ) ENGINE=InnoDB;
 
--- 10. System Settings (Key-Value Store)
+-- 10. Camera Training Samples
+CREATE TABLE IF NOT EXISTS camera_samples (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    classroom_id INT NOT NULL,
+    label ENUM('EMPTY', 'STUDENTS_PRESENT') NOT NULL,
+    feature_vector_json JSON NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_cam_classroom FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE CASCADE,
+    INDEX idx_cam_lookup (classroom_id, label, created_at)
+) ENGINE=InnoDB;
+
+-- 11. System Settings (Key-Value Store)
 CREATE TABLE IF NOT EXISTS system_settings (
     setting_key VARCHAR(64) PRIMARY KEY,
     setting_value VARCHAR(512) NOT NULL,

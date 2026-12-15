@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Smart Classroom Monitor</title>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
   <style>
     :root {
       --bg: #F7F8FA;
@@ -51,12 +52,7 @@
     }
     .nav-btn:hover { background: #F1F5F9; }
     .nav-btn.active { background: #EFF6FF; color: var(--accent); font-weight: 600; }
-    main {
-      flex: 1;
-      padding: 22px 28px;
-      max-width: 1220px;
-      overflow-x: hidden;
-    }
+    main { flex: 1; padding: 22px 28px; max-width: 1180px; overflow-x: hidden; }
     .mode-bar {
       background: var(--card);
       border: 1px solid var(--border);
@@ -74,8 +70,9 @@
     .mode-bar.live { border-left-color: var(--green); }
     .page-title { font-size: 1.45rem; font-weight: 700; margin: 0 0 2px 0; }
     .page-sub { font-size: 0.88rem; color: var(--muted); margin: 0 0 16px 0; }
-    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px; }
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; margin-bottom: 16px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; margin-bottom: 14px; }
     .card {
       background: var(--card);
       border: 1px solid var(--border);
@@ -86,7 +83,7 @@
     .card-top { display: flex; justify-content: space-between; align-items: center; }
     .card-label { font-size: 0.78rem; font-weight: 600; color: var(--muted); }
     .card-val { font-size: 1.55rem; font-weight: 700; margin-top: 6px; font-variant-numeric: tabular-nums; }
-    .card-sub { font-size: 0.78rem; color: var(--muted); margin-top: 5px; line-height: 1.45; }
+    .card-sub { font-size: 0.79rem; color: var(--muted); margin-top: 5px; line-height: 1.45; }
     .pill {
       display: inline-block;
       padding: 2px 9px;
@@ -112,11 +109,12 @@
     }
     .btn:hover { background: #F8FAFC; }
     .btn-primary { background: var(--accent); border-color: var(--accent); color: #FFFFFF; }
-    .btn-primary:hover { background: #1D4ED8; }
+    .btn-green { background: var(--green); border-color: var(--green); color: #FFFFFF; }
+    .btn-amber { background: var(--amber); border-color: var(--amber); color: #FFFFFF; }
     table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
     th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); font-weight: 600; font-size: 0.76rem; text-transform: uppercase; }
-    .section-title { font-size: 0.98rem; font-weight: 600; margin: 14px 0 8px 0; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; }
+    .section-title { font-size: 0.96rem; font-weight: 600; margin: 14px 0 8px 0; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .alert-box {
       padding: 11px 14px;
@@ -127,6 +125,23 @@
       font-size: 0.84rem;
       margin-bottom: 14px;
     }
+    .video-box {
+      position: relative;
+      background: #0F172A;
+      border-radius: 10px;
+      overflow: hidden;
+      min-height: 250px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .video-box video, .video-box canvas {
+      width: 100%;
+      max-height: 300px;
+      object-fit: cover;
+      display: block;
+    }
+    .video-box canvas { position: absolute; top: 0; left: 0; pointer-events: none; }
     @media (max-width: 820px) {
       body { flex-direction: column; }
       aside { width: 100%; border-right: none; border-bottom: 1px solid var(--border); flex-direction: row; flex-wrap: wrap; }
@@ -143,7 +158,7 @@
     </div>
     <button class="nav-btn active" data-page="dashboard">Dashboard</button>
     <button class="nav-btn" data-page="live">Live Monitoring</button>
-    <button class="nav-btn" data-page="occupancy">Occupancy</button>
+    <button class="nav-btn" data-page="occupancy">Occupancy &amp; Live Camera</button>
     <button class="nav-btn" data-page="energy">Energy Monitoring</button>
     <button class="nav-btn" data-page="comfort">Comfort Analysis</button>
     <button class="nav-btn" data-page="ai">AI Anomaly Detection</button>
@@ -164,7 +179,11 @@
     let activePage = "dashboard";
     let activeMode = "DEMO";
     let classroomCode = "CR-101";
-    const charts = {};
+
+    let camStream = null;
+    let cocoModel = null;
+    let camAutoTimer = null;
+    let camAutoOn = false;
 
     const pill = (txt, cls) => `<span class="pill p-${cls}">${txt}</span>`;
     const fmtTs = (ts) => ts ? ts.replace("T", " ").slice(0, 19) + " UTC" : "—";
@@ -184,31 +203,14 @@
       return r.json();
     }
 
-    function destroyCharts() {
-      Object.values(charts).forEach(c => c.destroy());
-      for (const k of Object.keys(charts)) delete charts[k];
-    }
-
-    function drawLineChart(id, labels, datasets, yLabel = "") {
-      const el = document.getElementById(id);
-      if (!el) return;
-      charts[id] = new Chart(el, {
-        type: "line",
-        data: { labels, datasets },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: { legend: { position: "top", labels: { boxWidth: 12 } } },
-          scales: {
-            x: { grid: { display: false }, ticks: { maxTicksLimit: 8 } },
-            y: { title: { display: !!yLabel, text: yLabel }, grid: { color: "#F1F5F9" } }
-          }
-        }
-      });
+    function stopCameraAuto() {
+      if (camAutoTimer) { clearInterval(camAutoTimer); camAutoTimer = null; }
+      camAutoOn = false;
     }
 
     document.querySelectorAll(".nav-btn").forEach(btn => {
       btn.addEventListener("click", () => {
+        if (activePage === "occupancy" && btn.dataset.page !== "occupancy") stopCameraAuto();
         document.querySelectorAll(".nav-btn").forEach(b => b.classList.remove("active"));
         btn.classList.add("active");
         activePage = btn.dataset.page;
@@ -227,135 +229,155 @@
       const bar = document.getElementById("modeBar");
       bar.className = "mode-bar " + (activeMode === "LIVE" ? "live" : "");
       bar.innerHTML = activeMode === "LIVE"
-        ? `<div>${pill("LIVE MODE", "green")} <span style="margin-left:8px;">Showing real ESP32 hardware sensor readings only</span></div>
+        ? `<div>${pill("LIVE MODE", "green")} <span style="margin-left:8px;">Showing real ESP32 hardware &amp; live camera data</span></div>
            <div>ESP32: ${pill(esp, esp === "ONLINE" ? "green" : (esp === "OFFLINE" ? "red" : "slate"))} <span class="mono" style="margin-left:8px;">${lastSeen}</span></div>`
         : `<div>${pill("DEMO MODE", "amber")} <span style="margin-left:8px;">Showing isolated sample telemetry for testing &amp; demonstration</span></div>
-           <div style="color:var(--muted);">Switch to <b>LIVE</b> in System Settings when ESP32 is connected</div>`;
+           <div style="color:var(--muted);">Switch to <b>LIVE</b> in System Settings when hardware is connected</div>`;
 
       await renderPage();
     }
 
     async function renderPage() {
-      destroyCharts();
       const root = document.getElementById("content");
 
       if (activePage === "dashboard") {
-        const [readingsRes, settingsRes, occ, energy, comfort, anom, recs] = await Promise.all([
-          apiGet(`/api/v1/readings?classroom_code=${classroomCode}&mode=${activeMode}&limit=60`),
+        const [readingsRes, settingsRes, occ, energy, comfort, anom, recs, notif] = await Promise.all([
+          apiGet(`/api/v1/readings?classroom_code=${classroomCode}&mode=${activeMode}&limit=10`),
           apiGet(`/api/v1/settings?classroom_code=${classroomCode}`),
-          apiGet(`/api/v1/occupancy?classroom_code=${classroomCode}&mode=${activeMode}&limit=15`),
-          apiGet(`/api/v1/energy?classroom_code=${classroomCode}&mode=${activeMode}&limit=60`),
+          apiGet(`/api/v1/occupancy?classroom_code=${classroomCode}&mode=${activeMode}&limit=10`),
+          apiGet(`/api/v1/energy?classroom_code=${classroomCode}&mode=${activeMode}&limit=10`),
           apiGet(`/api/v1/comfort?classroom_code=${classroomCode}&mode=${activeMode}`),
           apiGet(`/api/v1/anomalies?classroom_code=${classroomCode}&mode=${activeMode}`),
-          apiGet(`/api/v1/recommendations?classroom_code=${classroomCode}&mode=${activeMode}`)
+          apiGet(`/api/v1/recommendations?classroom_code=${classroomCode}&mode=${activeMode}`),
+          apiGet(`/api/v1/notifications?classroom_code=${classroomCode}&mode=${activeMode}&limit=3`)
         ]);
         const cfg = settingsRes.classroom;
         const rows = readingsRes.readings || [];
-        if (!rows.length) {
-          root.innerHTML = `<h2 class="page-title">Smart Classroom Dashboard</h2><p class="page-sub">${classroomCode}</p>
-            <div class="alert-box">No sensor readings available yet in ${activeMode} mode. Connect ESP32 or trigger DEMO scenarios in System Settings.</div>`;
-          return;
+        const cfgN = notif.config;
+        const presVal = occ.current_status === "ACTIVE" ? "STUDENTS PRESENT" : (occ.current_status === "INACTIVE" ? "CLASSROOM FREE" : "UNKNOWN");
+
+        let envHtml = `<div class="alert-box">No sensor readings yet in ${activeMode} mode. Connect ESP32 or use Live Camera on Occupancy page.</div>`;
+        let engComfortHtml = "";
+        if (rows.length) {
+          const curr = rows[rows.length - 1];
+          const ts = fmtTs(curr.recorded_at);
+          const tOk = curr.dht_valid && curr.temperature_c != null;
+          const hOk = curr.dht_valid && curr.humidity_pct != null;
+          const tStatus = !tOk ? pill("Not Connected", "red") : (curr.temperature_c >= cfg.comfort_temp_min && curr.temperature_c <= cfg.comfort_temp_max ? pill("Normal", "green") : pill("Warning", "amber"));
+          const hStatus = !hOk ? pill("Not Connected", "red") : (curr.humidity_pct >= cfg.comfort_humidity_min && curr.humidity_pct <= cfg.comfort_humidity_max ? pill("Normal", "green") : pill("Warning", "amber"));
+          const lVal = curr.estimated_lux != null ? `${curr.estimated_lux.toFixed(0)} lux` : (curr.ldr_raw != null ? `ADC ${curr.ldr_raw}` : "NOT CONNECTED");
+          const sVal = curr.estimated_db != null ? `${curr.estimated_db.toFixed(1)} dB` : (curr.sound_raw != null ? `ADC ${curr.sound_raw}` : "NOT CONNECTED");
+          const pVal = curr.current_valid && energy.latest.power_w != null ? `${energy.latest.power_w.toFixed(2)} W` : "NOT CONFIGURED";
+
+          envHtml = `
+            <div class="section-title">Environmental Conditions</div>
+            <div class="grid-4">
+              <div class="card"><div class="card-top"><span class="card-label">Temperature (°C)</span>${tStatus}</div>
+                <div class="card-val">${tOk ? curr.temperature_c.toFixed(1) + " °C" : "NOT CONNECTED"}</div>
+                <div class="card-sub">Target: ${cfg.comfort_temp_min}–${cfg.comfort_temp_max} °C<br/><span class="mono">${ts}</span></div></div>
+              <div class="card"><div class="card-top"><span class="card-label">Humidity (%)</span>${hStatus}</div>
+                <div class="card-val">${hOk ? curr.humidity_pct.toFixed(1) + " %" : "NOT CONNECTED"}</div>
+                <div class="card-sub">Target: ${cfg.comfort_humidity_min}–${cfg.comfort_humidity_max} %<br/><span class="mono">${ts}</span></div></div>
+              <div class="card"><div class="card-top"><span class="card-label">Light Intensity</span>${pill(curr.ldr_valid ? "Active" : "Not Connected", curr.ldr_valid ? "blue" : "red")}</div>
+                <div class="card-val">${lVal}</div>
+                <div class="card-sub">LDR ${curr.ldr_mode}<br/><span class="mono">${ts}</span></div></div>
+              <div class="card"><div class="card-top"><span class="card-label">Noise Level</span>${pill(curr.sound_valid ? "Active" : "Not Connected", curr.sound_valid ? "blue" : "red")}</div>
+                <div class="card-val">${sVal}</div>
+                <div class="card-sub">Sound ${curr.sound_mode}<br/><span class="mono">${ts}</span></div></div>
+            </div>`;
+          engComfortHtml = `
+            <div class="section-title">Energy, Comfort &amp; AI Summary</div>
+            <div class="grid-3">
+              <div class="card"><div class="card-top"><span class="card-label">Energy Monitoring</span>${pill(curr.current_valid ? "Measured" : "Not Configured", curr.current_valid ? "blue" : "slate")}</div>
+                <div class="card-val">${pVal}</div>
+                <div class="card-sub">${energy.latest.current_a != null ? energy.latest.current_a.toFixed(3) + " A" : "—"} @ ${energy.nominal_voltage_v}V · ${energy.latest.cumulative_kwh.toFixed(4)} kWh</div></div>
+              <div class="card"><div class="card-top"><span class="card-label">Comfort Score (Indicative)</span>${pill(comfort.status, comfort.status === "OPTIMAL" ? "green" : "blue")}</div>
+                <div class="card-val">${comfort.overall_score != null ? comfort.overall_score.toFixed(1) + " / 100" : "—"}</div>
+                <div class="card-sub">Temp, Humidity &amp; Light index</div></div>
+              <div class="card"><div class="card-top"><span class="card-label">AI Anomaly Detection</span>${pill(anom.model_ready ? (anom.anomalies.length ? "Anomaly" : "Normal") : "Warmup", anom.anomalies.length ? "red" : "green")}</div>
+                <div class="card-val">${anom.model_ready ? anom.anomalies.length + " Flagged" : anom.valid_samples + "/" + anom.min_samples_required}</div>
+                <div class="card-sub">Isolation Forest (${anom.valid_samples} samples)</div></div>
+            </div>`;
         }
-        const curr = rows[rows.length - 1];
-        const ts = fmtTs(curr.recorded_at);
-        const tOk = curr.dht_valid && curr.temperature_c != null;
-        const hOk = curr.dht_valid && curr.humidity_pct != null;
-        const tStatus = !tOk ? pill("Not Connected", "red") : (curr.temperature_c >= cfg.comfort_temp_min && curr.temperature_c <= cfg.comfort_temp_max ? pill("Normal", "green") : pill("Warning", "amber"));
-        const hStatus = !hOk ? pill("Not Connected", "red") : (curr.humidity_pct >= cfg.comfort_humidity_min && curr.humidity_pct <= cfg.comfort_humidity_max ? pill("Normal", "green") : pill("Warning", "amber"));
-        const lVal = curr.estimated_lux != null ? `${curr.estimated_lux.toFixed(0)} lux` : (curr.ldr_raw != null ? `ADC ${curr.ldr_raw}` : "NOT CONNECTED");
-        const sVal = curr.estimated_db != null ? `${curr.estimated_db.toFixed(1)} dB` : (curr.sound_raw != null ? `ADC ${curr.sound_raw}` : "NOT CONNECTED");
-        const pVal = curr.current_valid && energy.latest.power_w != null ? `${energy.latest.power_w.toFixed(2)} W` : "NOT CONFIGURED";
 
         root.innerHTML = `
           <h2 class="page-title">Smart Classroom Dashboard</h2>
-          <p class="page-sub">Real-time comfort, occupancy, energy monitoring, and AI anomaly overview (${classroomCode})</p>
-          <div class="section-title">A. Environmental Monitoring</div>
-          <div class="grid-4">
-            <div class="card"><div class="card-top"><span class="card-label">Temperature (°C)</span>${tStatus}</div>
-              <div class="card-val">${tOk ? curr.temperature_c.toFixed(1) + " °C" : "NOT CONNECTED"}</div>
-              <div class="card-sub">Target: ${cfg.comfort_temp_min}–${cfg.comfort_temp_max} °C<br/><span class="mono">${ts}</span></div></div>
-            <div class="card"><div class="card-top"><span class="card-label">Humidity (%)</span>${hStatus}</div>
-              <div class="card-val">${hOk ? curr.humidity_pct.toFixed(1) + " %" : "NOT CONNECTED"}</div>
-              <div class="card-sub">Target: ${cfg.comfort_humidity_min}–${cfg.comfort_humidity_max} %<br/><span class="mono">${ts}</span></div></div>
-            <div class="card"><div class="card-top"><span class="card-label">Light Intensity</span>${pill(curr.ldr_valid ? "Active" : "Not Connected", curr.ldr_valid ? "blue" : "red")}</div>
-              <div class="card-val">${lVal}</div>
-              <div class="card-sub">LDR ${curr.ldr_mode}<br/><span class="mono">${ts}</span></div></div>
-            <div class="card"><div class="card-top"><span class="card-label">Noise Level</span>${pill(curr.sound_valid ? "Active" : "Not Connected", curr.sound_valid ? "blue" : "red")}</div>
-              <div class="card-val">${sVal}</div>
-              <div class="card-sub">Sound ${curr.sound_mode}<br/><span class="mono">${ts}</span></div></div>
-          </div>
-
-          <div class="section-title">B–E. Occupancy, Energy, Comfort &amp; AI Anomaly Summary</div>
-          <div class="grid-4">
-            <div class="card"><div class="card-top"><span class="card-label">Student Presence</span>${pill(occ.presence_label || occ.current_status, occ.current_status === "ACTIVE" ? "green" : "amber")}</div>
-              <div class="card-val">${occ.current_status === "ACTIVE" ? "PRESENT" : (occ.current_status === "INACTIVE" ? "FREE (EMPTY)" : "UNKNOWN")}</div>
+          <p class="page-sub">Simple live overview of student presence, classroom comfort, energy, and teacher alerts (${classroomCode})</p>
+          <div class="section-title">Student Presence &amp; Teacher Alerts</div>
+          <div class="grid-3">
+            <div class="card"><div class="card-top"><span class="card-label">Classroom Presence</span>${pill(occ.presence_label || occ.current_status, occ.current_status === "ACTIVE" ? "green" : "amber")}</div>
+              <div class="card-val">${presVal}</div>
               <div class="card-sub">Today Active: ${occ.today_active_minutes ?? 0}m · Free: ${occ.today_free_minutes ?? 0}m</div></div>
-            <div class="card"><div class="card-top"><span class="card-label">Energy Monitoring</span>${pill(curr.current_valid ? "Measured" : "Not Configured", curr.current_valid ? "blue" : "slate")}</div>
-              <div class="card-val">${pVal}</div>
-              <div class="card-sub">${energy.latest.current_a != null ? energy.latest.current_a.toFixed(3) + " A" : "—"} @ ${energy.nominal_voltage_v}V · ${energy.latest.cumulative_kwh.toFixed(4)} kWh</div></div>
-            <div class="card"><div class="card-top"><span class="card-label">Comfort Score (Indicative)</span>${pill(comfort.status, comfort.status === "OPTIMAL" ? "green" : "blue")}</div>
-              <div class="card-val">${comfort.overall_score != null ? comfort.overall_score.toFixed(1) + " / 100" : "—"}</div>
-              <div class="card-sub">Indicative project metric (Temp, Humidity, Light)</div></div>
-            <div class="card"><div class="card-top"><span class="card-label">AI Anomaly Detection</span>${pill(anom.model_ready ? (anom.anomalies.length ? "Anomaly" : "Normal") : "Warmup", anom.anomalies.length ? "red" : "green")}</div>
-              <div class="card-val">${anom.model_ready ? anom.anomalies.length + " Flagged" : anom.valid_samples + "/" + anom.min_samples_required}</div>
-              <div class="card-sub">Isolation Forest (${anom.valid_samples} samples)</div></div>
+            <div class="card"><div class="card-top"><span class="card-label">Last Motion / Camera</span>${pill("Presence", "blue")}</div>
+              <div class="card-val" style="font-size:1.1rem;">${fmtTs(occ.last_motion_at)}</div>
+              <div class="card-sub">Use Occupancy &amp; Live Camera to train &amp; detect</div></div>
+            <div class="card"><div class="card-top"><span class="card-label">Teacher SMS / WhatsApp</span>${pill(cfgN.provider_ready ? "Ready" : "Setup Needed", cfgN.provider_ready ? "green" : "amber")}</div>
+              <div class="card-val" style="font-size:1.1rem;">${cfgN.teacher_phone_masked}</div>
+              <div class="card-sub">${cfgN.notify_channel} · ${(notif.logs || [])[0] ? `Last: ${notif.logs[0].event_type} (${notif.logs[0].delivery_status})` : "No messages yet"}</div></div>
           </div>
-
-          <div class="grid-2">
-            <div class="card"><div class="card-label" style="margin-bottom:8px;">Temperature &amp; Humidity Trend</div><div style="height:220px;"><canvas id="dashEnvChart"></canvas></div></div>
-            <div class="card"><div class="card-label" style="margin-bottom:8px;">Power Consumption (W)</div><div style="height:220px;"><canvas id="dashEngChart"></canvas></div></div>
-          </div>
-
-          <div class="section-title">F. Smart Recommendations</div>
+          ${envHtml}
+          ${engComfortHtml}
+          <div class="section-title">Smart Recommendations</div>
           ${(recs.recommendations || []).length
-            ? recs.recommendations.map(r => `<div class="card"><div class="card-top"><b>${r.title}</b>${pill(r.priority, r.priority === "HIGH" ? "red" : "amber")}</div><div class="card-sub">${r.description}<br/><b>Trigger:</b> <span class="mono">${r.evidence_summary}</span></div></div>`).join("")
-            : `<div class="card">All classroom parameters are within normal thresholds.</div>`}
+            ? recs.recommendations.map(r => `<div class="card"><div class="card-top"><b>${r.title}</b>${pill(r.priority, r.priority === "HIGH" ? "red" : "amber")}</div><div class="card-sub">${r.description}<br/><b>Condition:</b> <span class="mono">${r.evidence_summary}</span></div></div>`).join("")
+            : `<div class="card">All classroom parameters are within normal limits.</div>`}
         `;
-
-        const labels = rows.map(r => r.recorded_at.slice(11, 19));
-        drawLineChart("dashEnvChart", labels, [
-          { label: "Temp (°C)", data: rows.map(r => r.temperature_c), borderColor: "#2563EB", tension: 0.3 },
-          { label: "Humidity (%)", data: rows.map(r => r.humidity_pct), borderColor: "#16A34A", borderDash: [4, 4], tension: 0.3 }
-        ]);
-        const es = energy.series || [];
-        drawLineChart("dashEngChart", es.map(r => r.recorded_at.slice(11, 19)), [
-          { label: "Power (W)", data: es.map(r => r.power_w), borderColor: "#2563EB", backgroundColor: "rgba(37,99,235,0.08)", fill: true, tension: 0.3 }
-        ], "Watts");
       }
 
       else if (activePage === "live") {
-        const res = await apiGet(`/api/v1/readings?classroom_code=${classroomCode}&mode=${activeMode}&limit=80`);
-        const rows = res.readings || [];
-        const labels = rows.map(r => r.recorded_at.slice(11, 19));
-        root.innerHTML = `<h2 class="page-title">Live Environmental Monitoring</h2><p class="page-sub">Temperature, humidity, light intensity, and noise trends</p>
-          <div class="grid-2">
-            <div class="card"><div class="card-label">Temperature (°C)</div><div style="height:210px;"><canvas id="cTemp"></canvas></div></div>
-            <div class="card"><div class="card-label">Humidity (%)</div><div style="height:210px;"><canvas id="cHum"></canvas></div></div>
-            <div class="card"><div class="card-label">Light Intensity</div><div style="height:210px;"><canvas id="cLight"></canvas></div></div>
-            <div class="card"><div class="card-label">Noise Level</div><div style="height:210px;"><canvas id="cSound"></canvas></div></div>
-          </div>`;
-        drawLineChart("cTemp", labels, [{ label: "°C", data: rows.map(r => r.temperature_c), borderColor: "#2563EB", tension: 0.3 }]);
-        drawLineChart("cHum", labels, [{ label: "% RH", data: rows.map(r => r.humidity_pct), borderColor: "#16A34A", tension: 0.3 }]);
-        drawLineChart("cLight", labels, [{ label: "Lux / ADC", data: rows.map(r => r.estimated_lux ?? r.ldr_raw), borderColor: "#D97706", tension: 0.3 }]);
-        drawLineChart("cSound", labels, [{ label: "dB / ADC", data: rows.map(r => r.estimated_db ?? r.sound_raw), borderColor: "#2563EB", tension: 0.3 }]);
+        const res = await apiGet(`/api/v1/readings?classroom_code=${classroomCode}&mode=${activeMode}&limit=30`);
+        const rows = (res.readings || []).slice().reverse();
+        root.innerHTML = `<h2 class="page-title">Live Environmental Monitoring</h2><p class="page-sub">Recent sensor readings table (graph-free easy view)</p>
+          <div class="card"><table><thead><tr><th>Time</th><th>Temp (°C)</th><th>Humidity (%)</th><th>Light</th><th>Sound</th><th>Presence</th><th>Power (W)</th></tr></thead>
+            <tbody>${rows.map(r => `<tr><td class="mono">${fmtTs(r.recorded_at)}</td><td>${r.temperature_c ?? "—"}</td><td>${r.humidity_pct ?? "—"}</td><td>${r.estimated_lux ?? r.ldr_raw ?? "—"}</td><td>${r.estimated_db ?? r.sound_raw ?? "—"}</td><td>${r.occupancy_status}</td><td>${r.power_w ?? "—"}</td></tr>`).join("") || "<tr><td colspan='7'>No readings yet.</td></tr>"}</tbody></table></div>`;
       }
 
       else if (activePage === "occupancy") {
-        const [occ, notif] = await Promise.all([
+        const [occ, notif, camStat] = await Promise.all([
           apiGet(`/api/v1/occupancy?classroom_code=${classroomCode}&mode=${activeMode}`),
-          apiGet(`/api/v1/notifications?classroom_code=${classroomCode}&mode=${activeMode}&limit=15`)
+          apiGet(`/api/v1/notifications?classroom_code=${classroomCode}&mode=${activeMode}&limit=15`),
+          apiGet(`/api/v1/camera/status?classroom_code=${classroomCode}`)
         ]);
         const presVal = occ.current_status === "ACTIVE" ? "PRESENT" : (occ.current_status === "INACTIVE" ? "CLASSROOM FREE" : "UNKNOWN");
         const cfgN = notif.config;
-        root.innerHTML = `<h2 class="page-title">Student Presence &amp; Teacher Alerts</h2><p class="page-sub">${occ.note}</p>
+        root.innerHTML = `<h2 class="page-title">Student Presence, Live Camera &amp; Teacher Alerts</h2><p class="page-sub">Train the live camera to detect students and automatically send SMS / WhatsApp text messages to the teacher</p>
           <div class="grid-4">
             <div class="card"><div class="card-label">Student Presence</div><div class="card-val">${presVal}</div><div class="card-sub">${pill(occ.presence_label || occ.current_status, occ.current_status === "ACTIVE" ? "green" : "amber")}</div></div>
             <div class="card"><div class="card-label">Today Active / Free</div><div class="card-val">${occ.today_active_minutes ?? 0}m / ${occ.today_free_minutes ?? 0}m</div></div>
             <div class="card"><div class="card-label">Last Movement</div><div class="card-val" style="font-size:1.05rem;">${fmtTs(occ.last_motion_at)}</div></div>
             <div class="card"><div class="card-label">Teacher SMS / WhatsApp</div><div class="card-val" style="font-size:1.05rem;">${cfgN.teacher_phone_masked}</div><div class="card-sub">${cfgN.notify_channel} · ${cfgN.provider_ready ? pill("Ready", "green") : pill("Setup Needed", "amber")}</div></div>
           </div>
+
+          <div class="section-title">Live Camera — Train &amp; Auto-Text Teacher When Students Are Present</div>
+          <div class="card" style="margin-bottom:14px;">
+            <div class="grid-2">
+              <div class="video-box">
+                <video id="camVideo" autoplay playsinline muted></video>
+                <canvas id="camOverlay"></canvas>
+              </div>
+              <div>
+                <div class="card" style="background:#F7F8FA;margin-bottom:10px;">
+                  <div id="presencePill">${pill("CAMERA OFF", "slate")}</div>
+                  <div id="camStatusText" class="card-sub">Click <b>Start Live Camera</b> to begin.</div>
+                  <div id="camTrainText" class="card-sub">Samples — Empty: <b>${camStat.empty_samples}</b> · Present: <b>${camStat.present_samples}</b> · ${camStat.trained ? `<b>Trained</b> (${Math.round((camStat.train_accuracy||1)*100)}%)` : "Not trained yet"}</div>
+                </div>
+                <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+                  <button class="btn btn-primary" onclick="startCamera()">Start Live Camera</button>
+                  <button class="btn btn-green" id="camAutoBtn" onclick="toggleCamAuto()">Auto-Monitor + Text Teacher: OFF</button>
+                  <button class="btn" onclick="detectCamNow()">Check Now &amp; Text Teacher</button>
+                </div>
+                <div class="card-label" style="margin-bottom:6px;">Train Custom Classroom Model</div>
+                <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                  <button class="btn" onclick="saveCamSample('EMPTY')">1. Save Empty Room</button>
+                  <button class="btn btn-amber" onclick="saveCamSample('STUDENTS_PRESENT')">2. Save Students Present</button>
+                  <button class="btn btn-primary" onclick="trainCamModel()">3. Train Camera AI</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div style="margin-bottom:12px;">
-            <button class="btn btn-primary" onclick="sendTestTeacherMsg()">Send Test 'Classroom Free' Message</button>
+            <button class="btn btn-primary" onclick="sendTestTeacherMsg()">Send Test 'Classroom Free' Text</button>
             <span id="testMsgResult" style="margin-left:10px;font-size:0.84rem;color:var(--muted);"></span>
           </div>
           <div class="section-title">Teacher Notification Log</div>
@@ -368,11 +390,11 @@
 
       else if (activePage === "energy") {
         const [energy, wasteRes] = await Promise.all([
-          apiGet(`/api/v1/energy?classroom_code=${classroomCode}&mode=${activeMode}&limit=120`),
+          apiGet(`/api/v1/energy?classroom_code=${classroomCode}&mode=${activeMode}&limit=40`),
           apiGet(`/api/v1/energy/waste?classroom_code=${classroomCode}&mode=${activeMode}`)
         ]);
         const w = wasteRes.classroom;
-        const es = energy.series || [];
+        const es = (energy.series || []).slice().reverse();
         root.innerHTML = `<h2 class="page-title">Energy Monitoring</h2><p class="page-sub">Current, voltage, power, and energy consumption</p>
           <div class="grid-4">
             <div class="card"><div class="card-label">Current (A)</div><div class="card-val">${energy.latest.current_a != null ? energy.latest.current_a.toFixed(3) + " A" : "NOT CONFIGURED"}</div></div>
@@ -380,8 +402,8 @@
             <div class="card"><div class="card-label">Power (W)</div><div class="card-val">${energy.latest.power_w != null ? energy.latest.power_w.toFixed(2) + " W" : "—"}</div></div>
             <div class="card"><div class="card-label">Energy Consumed</div><div class="card-val">${energy.latest.cumulative_kwh.toFixed(5)} kWh</div><div class="card-sub">Idle waste: ${w.wasted_kwh.toFixed(5)} kWh</div></div>
           </div>
-          <div class="card"><div style="height:260px;"><canvas id="eChart"></canvas></div></div>`;
-        drawLineChart("eChart", es.map(r => r.recorded_at.slice(11, 19)), [{ label: "Power (W)", data: es.map(r => r.power_w), borderColor: "#2563EB", fill: true, backgroundColor: "rgba(37,99,235,0.08)", tension: 0.3 }], "Watts");
+          <div class="card"><table><thead><tr><th>Time</th><th>Current (A)</th><th>Power (W)</th><th>Occupied</th><th>AI Status</th></tr></thead>
+            <tbody>${es.map(r => `<tr><td class="mono">${fmtTs(r.recorded_at)}</td><td>${r.current_a ?? "—"}</td><td>${r.power_w ?? "—"}</td><td>${r.is_occupied ? "Yes" : "No"}</td><td>${r.ai_status}</td></tr>`).join("") || "<tr><td colspan='5'>No energy data yet.</td></tr>"}</tbody></table></div>`;
       }
 
       else if (activePage === "comfort") {
@@ -397,23 +419,15 @@
       }
 
       else if (activePage === "ai") {
-        const [anom, energy] = await Promise.all([
-          apiGet(`/api/v1/anomalies?classroom_code=${classroomCode}&mode=${activeMode}`),
-          apiGet(`/api/v1/energy?classroom_code=${classroomCode}&mode=${activeMode}&limit=120`)
-        ]);
-        const es = energy.series || [];
+        const anom = await apiGet(`/api/v1/anomalies?classroom_code=${classroomCode}&mode=${activeMode}`);
         root.innerHTML = `<h2 class="page-title">AI Anomaly Detection</h2><p class="page-sub">Scikit-learn Isolation Forest analysis of historical energy consumption</p>
           <div class="grid-4">
             <div class="card"><div class="card-label">Model Status</div><div class="card-val">${anom.model_ready ? "Active" : "Warmup"}</div><div class="card-sub">${anom.valid_samples}/${anom.min_samples_required} samples</div></div>
             <div class="card"><div class="card-label">Anomalies Detected</div><div class="card-val">${anom.anomalies.length}</div></div>
           </div>
           <div style="margin-bottom:12px;"><button class="btn btn-primary" onclick="retrainAI()">Re-run Isolation Forest</button></div>
-          <div class="card" style="margin-bottom:14px;"><div style="height:240px;"><canvas id="aiChart"></canvas></div></div>
           <div class="card"><table><thead><tr><th>Timestamp</th><th>Power (W)</th><th>Current (A)</th><th>Reason</th></tr></thead>
             <tbody>${(anom.anomalies || []).map(a => `<tr><td class="mono">${fmtTs(a.recorded_at)}</td><td>${a.power_w}</td><td>${a.current_a}</td><td>${a.reason}</td></tr>`).join("") || "<tr><td colspan='4'>No anomalies flagged.</td></tr>"}</tbody></table></div>`;
-        drawLineChart("aiChart", es.map(r => r.recorded_at.slice(11, 19)), [
-          { label: "Power (W)", data: es.map(r => r.power_w), borderColor: "#2563EB", pointBackgroundColor: es.map(r => r.is_anomaly ? "#DC2626" : "#2563EB"), pointRadius: es.map(r => r.is_anomaly ? 6 : 2) }
-        ], "Watts");
       }
 
       else if (activePage === "recommendations") {
@@ -423,9 +437,9 @@
         ]);
         root.innerHTML = `<h2 class="page-title">Smart Recommendations &amp; Alerts</h2><p class="page-sub">Triggered strictly from real sensor and AI rules</p>
           <div class="section-title">Recommendations</div>
-          ${(recs.recommendations || []).map(r => `<div class="card"><div class="card-top"><b>${r.title}</b>${pill(r.priority, r.priority === "HIGH" ? "red" : "amber")}</div><div class="card-sub">${r.description}<br/><b>Condition:</b> <span class="mono">${r.evidence_summary}</span></div></div>`).join("") || `<div class="card">No active recommendations.</div>`}
+          ${(recs.recommendations || []).map(r => `<div class="card" style="margin-bottom:10px;"><div class="card-top"><b>${r.title}</b>${pill(r.priority, r.priority === "HIGH" ? "red" : "amber")}</div><div class="card-sub">${r.description}<br/><b>Condition:</b> <span class="mono">${r.evidence_summary}</span></div></div>`).join("") || `<div class="card">No active recommendations.</div>`}
           <div class="section-title">Open Alerts</div>
-          ${(alerts.alerts || []).map(a => `<div class="card"><div class="card-top"><b>${a.title}</b>${pill(a.severity, a.severity === "CRITICAL" ? "red" : "amber")}</div><div class="card-sub">${a.description}<br/><b>Action:</b> ${a.suggested_action}</div></div>`).join("") || `<div class="card">No unresolved alerts.</div>`}`;
+          ${(alerts.alerts || []).map(a => `<div class="card" style="margin-bottom:10px;"><div class="card-top"><b>${a.title}</b>${pill(a.severity, a.severity === "CRITICAL" ? "red" : "amber")}</div><div class="card-sub">${a.description}<br/><b>Action:</b> ${a.suggested_action}</div></div>`).join("") || `<div class="card">No unresolved alerts.</div>`}`;
       }
 
       else if (activePage === "hardware") {
@@ -441,11 +455,11 @@
           </div>
           <div class="card"><table><thead><tr><th>Component</th><th>GPIO Pin</th><th>Status</th></tr></thead>
             <tbody>
-              <tr><td>DHT22 (Temp &amp; Humidity)</td><td class="mono">GPIO 4 (Digital)</td><td>${d ? d.dht_status : "NOT CONNECTED"}</td></tr>
-              <tr><td>LDR (Light Intensity)</td><td class="mono">GPIO 34 (ADC1) / GPIO 25 (DO)</td><td>${d ? d.ldr_status : "NOT CONNECTED"}</td></tr>
-              <tr><td>PIR Motion Sensor</td><td class="mono">GPIO 27 (Digital IN)</td><td>${d ? d.pir_status : "NOT CONNECTED"}</td></tr>
-              <tr><td>Sound Sensor</td><td class="mono">GPIO 35 (ADC1) / GPIO 26 (DO)</td><td>${d ? d.sound_status : "NOT CONNECTED"}</td></tr>
-              <tr><td>Current Sensor</td><td class="mono">GPIO 32 (ADC1) / I2C 21,22</td><td>${d ? d.current_sensor_status : "NOT CONFIGURED"}</td></tr>
+              <tr><td>DHT11 / DHT22</td><td class="mono">GPIO 4 (Digital)</td><td>${d ? d.dht_status : "NOT CONNECTED"}</td></tr>
+              <tr><td>LM393 / LDR</td><td class="mono">GPIO 27 / GPIO 34</td><td>${d ? d.ldr_status : "NOT CONNECTED"}</td></tr>
+              <tr><td>PIR Motion / Camera</td><td class="mono">GPIO 27 / Webcam</td><td>${d ? d.pir_status : "NOT CONNECTED"}</td></tr>
+              <tr><td>Sound Sensor</td><td class="mono">GPIO 35 / GPIO 26</td><td>${d ? d.sound_status : "NOT CONNECTED"}</td></tr>
+              <tr><td>ACS712 Current</td><td class="mono">GPIO 34 / GPIO 32</td><td>${d ? d.current_sensor_status : "NOT CONFIGURED"}</td></tr>
             </tbody></table></div>`;
       }
 
@@ -455,7 +469,7 @@
         root.innerHTML = `<h2 class="page-title">System Settings</h2><p class="page-sub">Operating mode, teacher SMS/WhatsApp notifications, and DEMO scenarios</p>
           <div class="card" style="margin-bottom:14px;">
             <div class="card-label" style="margin-bottom:10px;">Operating Mode</div>
-            <button class="btn ${activeMode === "LIVE" ? "btn-primary" : ""}" onclick="setMode('LIVE')">LIVE Mode (Real ESP32)</button>
+            <button class="btn ${activeMode === "LIVE" ? "btn-primary" : ""}" onclick="setMode('LIVE')">LIVE Mode (Real Hardware &amp; Camera)</button>
             <button class="btn ${activeMode === "DEMO" ? "btn-primary" : ""}" onclick="setMode('DEMO')" style="margin-left:8px;">DEMO Mode (Simulation)</button>
           </div>
           <div class="card" style="margin-bottom:14px;">
@@ -485,6 +499,101 @@
       }
     }
 
+    async function startCamera() {
+      try {
+        camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+        const v = document.getElementById("camVideo");
+        v.srcObject = camStream;
+        document.getElementById("presencePill").innerHTML = pill("CAMERA LIVE", "green");
+        document.getElementById("camStatusText").textContent = "Loading person detector...";
+        if (!cocoModel && window.cocoSsd) cocoModel = await cocoSsd.load();
+        document.getElementById("camStatusText").textContent = "Live camera ready! Click Auto-Monitor or Train.";
+      } catch (e) {
+        const el = document.getElementById("camStatusText");
+        if (el) el.textContent = "Camera unavailable: " + e.message;
+      }
+    }
+
+    function captureCamBase64() {
+      const v = document.getElementById("camVideo");
+      if (!v || !v.videoWidth) return null;
+      const c = document.createElement("canvas");
+      c.width = 320; c.height = 240;
+      c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+      return c.toDataURL("image/jpeg", 0.75);
+    }
+
+    async function countPersons() {
+      const v = document.getElementById("camVideo");
+      const overlay = document.getElementById("camOverlay");
+      if (!v || !v.videoWidth || !cocoModel) return null;
+      overlay.width = v.videoWidth; overlay.height = v.videoHeight;
+      const ctx = overlay.getContext("2d");
+      ctx.clearRect(0, 0, overlay.width, overlay.height);
+      const preds = await cocoModel.detect(v);
+      const people = preds.filter(p => p.class === "person" && p.score >= 0.45);
+      ctx.strokeStyle = "#16A34A"; ctx.lineWidth = 3; ctx.font = "bold 16px Inter, sans-serif";
+      people.forEach(p => {
+        const [x, y, w, h] = p.bbox;
+        ctx.strokeRect(x, y, w, h);
+        ctx.fillStyle = "#16A34A";
+        ctx.fillText(`Student (${Math.round(p.score*100)}%)`, x + 4, Math.max(18, y - 6));
+      });
+      return people.length;
+    }
+
+    async function saveCamSample(label) {
+      const b64 = captureCamBase64();
+      if (!b64) return alert("Start Live Camera first!");
+      const d = await apiPost("/api/v1/camera/sample", { classroom_code: classroomCode, label, image_base64: b64 });
+      document.getElementById("camTrainText").innerHTML = `Samples — Empty: <b>${d.empty_samples}</b> · Present: <b>${d.present_samples}</b> · ${d.trained ? "Trained" : "Not trained yet"}`;
+    }
+
+    async function trainCamModel() {
+      const d = await apiPost(`/api/v1/camera/train?classroom_code=${classroomCode}`);
+      if (d.trained) {
+        document.getElementById("camStatusText").innerHTML = `<b>Camera AI trained!</b> Accuracy: ${Math.round(d.train_accuracy*100)}%`;
+        document.getElementById("camTrainText").innerHTML = `Samples — Empty: <b>${d.empty_samples}</b> · Present: <b>${d.present_samples}</b> · <b>Trained (${Math.round(d.train_accuracy*100)}%)</b>`;
+      } else {
+        alert(d.message || "Capture at least 2 Empty and 2 Students Present frames.");
+      }
+    }
+
+    async function detectCamNow() {
+      const b64 = captureCamBase64();
+      if (!b64) return;
+      const persons = await countPersons();
+      const d = await apiPost("/api/v1/camera/detect", {
+        classroom_code: classroomCode,
+        mode: activeMode,
+        image_base64: b64,
+        persons_detected: persons,
+        send_alert: true
+      });
+      document.getElementById("presencePill").innerHTML = d.students_present
+        ? pill(`STUDENTS PRESENT (${persons ?? "AI"})`, "green")
+        : pill("CLASSROOM FREE (0)", "amber");
+      let txt = `Detector: <b>${d.model_used}</b> · Occupancy: <b>${d.occupancy_status}</b>`;
+      if (d.teacher_notification) {
+        txt += `<br/>Teacher Text (${d.teacher_notification.event_type}): <b>${d.teacher_notification.status}</b>`;
+      }
+      document.getElementById("camStatusText").innerHTML = txt;
+    }
+
+    function toggleCamAuto() {
+      if (!camStream) return alert("Start Live Camera first!");
+      camAutoOn = !camAutoOn;
+      const btn = document.getElementById("camAutoBtn");
+      if (camAutoOn) {
+        btn.textContent = "Auto-Monitor + Text Teacher: ON";
+        detectCamNow();
+        camAutoTimer = setInterval(detectCamNow, 3000);
+      } else {
+        btn.textContent = "Auto-Monitor + Text Teacher: OFF";
+        stopCameraAuto();
+      }
+    }
+
     async function setMode(mode) { await apiPost("/api/v1/settings/mode", { mode }); await refreshAll(); }
     async function triggerDemo(scenario) { await apiPost("/api/v1/demo/trigger", { classroom_code: classroomCode, scenario, ticks: 1 }); await refreshAll(); }
     async function retrainAI() { await apiPost(`/api/v1/anomalies/retrain?classroom_code=${classroomCode}&mode=${activeMode}`); await refreshAll(); }
@@ -511,11 +620,6 @@
     refreshAll().catch(err => {
       document.getElementById("content").innerHTML = `<div class="alert-box">Backend error: ${err.message}</div>`;
     });
-    setInterval(() => {
-      if (activeMode === "LIVE" && (activePage === "dashboard" || activePage === "live")) {
-        refreshAll().catch(() => {});
-      }
-    }, 2500);
   </script>
 </body>
 </html>

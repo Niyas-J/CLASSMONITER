@@ -1,6 +1,5 @@
-"""Clean Minimal Apple / Linear Inspired Light UI Theme."""
+"""Clean Minimal Apple / Linear Inspired Light UI Theme (Graph-Free Easy UX)."""
 
-import plotly.graph_objects as go
 import streamlit as st
 
 
@@ -20,10 +19,9 @@ html, body, [class*="css"] {
 .block-container {
     padding-top: 1.4rem;
     padding-bottom: 2.2rem;
-    max-width: 1220px;
+    max-width: 1180px;
 }
 
-/* Minimal Sidebar */
 [data-testid="stSidebar"] {
     background-color: #FFFFFF;
     border-right: 1px solid #E2E8F0;
@@ -31,19 +29,18 @@ html, body, [class*="css"] {
 
 [data-testid="stSidebar"] .stRadio label {
     border-radius: 8px;
-    padding: 4px 8px;
+    padding: 5px 8px;
 }
 
 [data-testid="stSidebar"] .stRadio label:hover {
     background-color: #F1F5F9;
 }
 
-/* Compact Clean Sensor & Metric Cards */
 .sc-card {
     background: #FFFFFF;
     border: 1px solid #E2E8F0;
     border-radius: 12px;
-    padding: 14px 16px;
+    padding: 15px 17px;
     margin-bottom: 10px;
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
@@ -55,7 +52,7 @@ html, body, [class*="css"] {
 }
 
 .sc-card-value {
-    font-size: 1.55rem;
+    font-size: 1.6rem;
     font-weight: 700;
     letter-spacing: -0.02em;
     color: #111827;
@@ -65,13 +62,12 @@ html, body, [class*="css"] {
 }
 
 .sc-card-sub {
-    font-size: 0.79rem;
+    font-size: 0.80rem;
     color: #64748B;
     margin-top: 5px;
-    line-height: 1.4;
+    line-height: 1.45;
 }
 
-/* Page Headings */
 .page-title {
     font-size: 1.45rem;
     font-weight: 700;
@@ -86,7 +82,6 @@ html, body, [class*="css"] {
     margin: 0 0 14px 0;
 }
 
-/* Semantic Status Pills */
 .sc-pill {
     display: inline-block;
     padding: 2px 9px;
@@ -103,7 +98,6 @@ html, body, [class*="css"] {
 .pill-blue   { background: #DBEAFE; color: #2563EB; }
 .pill-slate  { background: #F1F5F9; color: #64748B; }
 
-/* Mode Banner */
 .mode-bar {
     background: #FFFFFF;
     border: 1px solid #E2E8F0;
@@ -182,7 +176,7 @@ def render_mode_banner(mode: str, esp32_status: str, last_seen: str | None) -> N
                 <div>
                     {status_pill("LIVE MODE", "green")}
                     <span style="margin-left:8px;font-size:0.86rem;color:#111827;font-weight:500;">
-                        Showing real ESP32 hardware sensor readings only
+                        Showing real ESP32 hardware &amp; live camera readings
                     </span>
                 </div>
                 <div style="font-size:0.8rem;color:#64748B;">
@@ -200,29 +194,13 @@ def render_mode_banner(mode: str, esp32_status: str, last_seen: str | None) -> N
                 <div>
                     {status_pill("DEMO MODE", "amber")}
                     <span style="margin-left:8px;font-size:0.86rem;color:#111827;font-weight:500;">
-                        Showing isolated sample telemetry for testing & demonstration
+                        Showing isolated sample telemetry for testing &amp; demonstration
                     </span>
                 </div>
                 <div style="font-size:0.8rem;color:#64748B;">
-                    Switch to <b>LIVE</b> in System Settings when ESP32 is connected
+                    Switch to <b>LIVE</b> in System Settings when hardware is connected
                 </div>
             </div>
             """,
             unsafe_allow_html=True,
         )
-
-
-def style_plotly(fig: go.Figure, height: int = 260, y_title: str = "") -> go.Figure:
-    """Apply minimal clean light styling to Plotly charts."""
-    fig.update_layout(
-        template="plotly_white",
-        paper_bgcolor="#FFFFFF",
-        plot_bgcolor="#FFFFFF",
-        height=height,
-        margin=dict(l=16, r=16, t=26, b=16),
-        font=dict(family="-apple-system, BlinkMacSystemFont, Inter, sans-serif", color="#111827", size=12),
-        xaxis=dict(showgrid=False, linecolor="#E2E8F0", zeroline=False),
-        yaxis=dict(title=y_title, gridcolor="#F1F5F9", linecolor="#E2E8F0", zeroline=False),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, bgcolor="rgba(255,255,255,0)"),
-    )
-    return fig

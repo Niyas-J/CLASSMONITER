@@ -153,6 +153,7 @@ def dispatch_teacher_notification(
     mode: str,
     power_w: float | None = None,
     force_send: bool = False,
+    allow_external_in_demo: bool = False,
 ) -> NotificationLog | None:
     """Check preferences/cooldown, send SMS/WhatsApp when appropriate, and log outcome."""
     teacher_name = _get_setting(db, "teacher_name", "Class Teacher")
@@ -185,8 +186,8 @@ def dispatch_teacher_notification(
 
     msg = build_presence_message(classroom, event_type, teacher_name, now, power_w=power_w)
 
-    # In DEMO mode, only send real external SMS/WhatsApp if explicitly triggered via force_send (Test button)
-    if mode == "DEMO" and not force_send:
+    # In DEMO mode, only send real external SMS/WhatsApp if explicitly triggered (Test button or Live Camera)
+    if mode == "DEMO" and not force_send and not allow_external_in_demo:
         status, detail = "DEMO_LOGGED", "Simulated in DEMO mode (use Test button or LIVE mode to send externally)"
     else:
         status, detail = _send_via_provider(channel, teacher_phone, msg)

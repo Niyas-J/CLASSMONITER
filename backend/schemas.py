@@ -332,3 +332,21 @@ class TestNotificationRequest(BaseModel):
 
     classroom_code: str = "CR-101"
     event_type: Literal["CLASSROOM_FREE", "STUDENTS_PRESENT", "IDLE_ENERGY_WASTE", "MANUAL_TEST"] = "CLASSROOM_FREE"
+
+
+class CameraSampleRequest(BaseModel):
+    """Labeled camera frame uploaded for training student presence detection."""
+
+    classroom_code: str = "CR-101"
+    label: Literal["EMPTY", "STUDENTS_PRESENT"]
+    image_base64: str = Field(..., min_length=20)
+
+
+class CameraDetectRequest(BaseModel):
+    """Live camera detection request (frame image and/or browser person count)."""
+
+    classroom_code: str = "CR-101"
+    mode: Literal["LIVE", "DEMO"] | None = None
+    image_base64: str | None = None
+    persons_detected: int | None = Field(default=None, ge=0, le=500)
+    send_alert: bool = True

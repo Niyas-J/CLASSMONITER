@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -40,11 +41,21 @@ from backend.schemas import (
     TeacherNotificationConfigRequest,
     TelemetryPayload,
     TestNotificationRequest,
+    CameraDetectRequest,
+    CameraSampleRequest,
     normalize_flat_payload,
 )
 from backend.services.alerts import check_offline_devices
 from backend.services.anomaly_detection import retrain_and_score_history
 from backend.services.assistant import answer_classroom_question
+from backend.services.camera_vision import (
+    add_camera_training_sample,
+    decode_base64_image,
+    evaluate_camera_detection,
+    get_camera_model_status,
+    reset_camera_training,
+    train_camera_model,
+)
 from backend.services.comfort import COMFORT_DISCLAIMER, compute_comfort_score
 from backend.services.efficiency import compute_energy_efficiency_score
 from backend.services.energy import CURRENT_SENSOR_SPECS
@@ -105,6 +116,14 @@ app = FastAPI(
     title="AI Smart Classroom Comfort & Energy Optimization API",
     version="1.0.0",
     lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -1223,3 +1242,72 @@ def send_test_teacher_notification(
         "message_body": entry.message_body if entry else "",
         "provider_response": entry.provider_response if entry else "",
     }
+
+
+# ------------------------------------------------------------------------------
+# Live Camera Student Presence Training & Detection Endpoints
+# ------------------------------------------------------------------------------
+
+@app.get("/api/v1/camera/status")
+def camera_model_status(
+    classroom_code: str | None = None,
+    db: Session = Depends(get_db),
+):
+    """Return camera training sample counts and trained model readiness."""
+    classroom = _resolve_classroom(db, classroom_code)
+    return get_camera_model_status(db, classroom)
+
+
+@app.post("/api/v1/camera/sample")
+def upload_camera_training_sample(
+    req: CameraSampleRequest,
+    db: Session = Depends(get_db),
+):
+    """Save a labeled EMPTY or STUDENTS_PRESENT frame for training."""
+    classroom = _resolve_classroom(db, req.classroom_code)
+    try:
+        img_bytes = decode_base64_image(req.image_base64)
+        return add_camera_training_sample(db, classroom, label=req.label, image_bytes=img_bytes)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid camera image: {exc}") from exc
+
+
+@app.post("/api/v1/camera/train")
+def train_camera_presence_model(
+    classroom_code: str = "CR-101",
+    db: Session = Depends(get_db),
+):
+    """Train RandomForest student presence classifier on stored camera samples."""
+    classroom = _resolve_classroom(db, classroom_code)
+    return train_camera_model(db, classroom)
+
+
+@app.post("/api/v1/camera/detect")
+def detect_camera_presence(
+    req: CameraDetectRequest,
+    db: Session = Depends(get_db),
+):
+    """Run live student detection, update occupancy, and text teacher when students are present/free."""
+    m = _active_mode(db, req.mode)
+    classroom = _resolve_classroom(db, req.classroom_code)
+    img_bytes = decode_base64_image(req.image_base64) if req.image_base64 else None
+    if img_bytes is None and req.persons_detected is None:
+        raise HTTPException(status_code=400, detail="Provide image_base64 or persons_detected")
+    return evaluate_camera_detection(
+        db,
+        classroom=classroom,
+        mode=m,
+        image_bytes=img_bytes,
+        persons_detected=req.persons_detected,
+        send_alert=req.send_alert,
+    )
+
+
+@app.delete("/api/v1/camera/reset")
+def reset_camera_samples(
+    classroom_code: str = "CR-101",
+    db: Session = Depends(get_db),
+):
+    """Clear stored camera training samples and model."""
+    classroom = _resolve_classroom(db, classroom_code)
+    return reset_camera_training(db, classroom)

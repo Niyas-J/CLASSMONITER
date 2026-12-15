@@ -340,6 +340,19 @@ class NotificationLog(Base):
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
+class CameraSample(Base):
+    """Labeled camera feature vectors used to train student presence detection."""
+
+    __tablename__ = "camera_samples"
+    __table_args__ = (Index("idx_cam_lookup", "classroom_id", "label", "created_at"),)
+
+    id = Column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    classroom_id = Column(Integer, ForeignKey("classrooms.id", ondelete="CASCADE"), nullable=False)
+    label = Column(Enum("EMPTY", "STUDENTS_PRESENT", name="cam_label_enum"), nullable=False)
+    feature_vector_json = Column(JSON, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class SystemSetting(Base):
     """Persistent system-wide settings such as active mode (LIVE vs DEMO)."""
 

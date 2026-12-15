@@ -165,7 +165,7 @@ def ensure_tables_and_seed(engine=None) -> None:
                 "Delivery channel: WHATSAPP_TWILIO, SMS_TWILIO, WHATSAPP_CALLMEBOT, WEBHOOK, or DISABLED",
             ),
             "notify_on_free": ("true", "Notify teacher when classroom becomes FREE / no students"),
-            "notify_on_presence": ("false", "Notify teacher when students arrive / presence detected"),
+            "notify_on_presence": ("true", "Notify teacher when students arrive / presence detected"),
             "notify_on_idle_waste": ("true", "Notify teacher when empty classroom still consumes power"),
             "notify_cooldown_sec": ("300", "Minimum seconds between repeated teacher messages"),
         }

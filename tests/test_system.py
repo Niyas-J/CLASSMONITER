@@ -334,3 +334,59 @@ def test_teacher_sms_whatsapp_notifications_on_free_classroom(client):
     assert test_res.status_code == 200
     assert test_res.json()["status"] == "NOT_CONFIGURED"
     assert "FREE" in test_res.json()["message_body"]
+
+
+def test_camera_training_and_presence_text_trigger(client):
+    import base64
+    import io
+    from PIL import Image, ImageDraw
+    from backend.db import get_db_session
+    from backend.models import NotificationLog
+
+    with get_db_session() as db:
+        db.query(NotificationLog).delete()
+
+    def make_b64_img(with_person_shapes: bool) -> str:
+        img = Image.new("RGB", (64, 48), (235, 238, 242))
+        if with_person_shapes:
+            draw = ImageDraw.Draw(img)
+            draw.rectangle([16, 10, 30, 44], fill=(30, 50, 120))
+            draw.rectangle([34, 12, 48, 44], fill=(120, 40, 40))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG")
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+
+    client.delete("/api/v1/camera/reset", params={"classroom_code": "CR-101"})
+
+    # Save 2 EMPTY and 2 STUDENTS_PRESENT training frames
+    for _ in range(2):
+        r_e = client.post(
+            "/api/v1/camera/sample",
+            json={"classroom_code": "CR-101", "label": "EMPTY", "image_base64": make_b64_img(False)},
+        )
+        assert r_e.status_code == 200
+        r_p = client.post(
+            "/api/v1/camera/sample",
+            json={"classroom_code": "CR-101", "label": "STUDENTS_PRESENT", "image_base64": make_b64_img(True)},
+        )
+        assert r_p.status_code == 200
+
+    train_res = client.post("/api/v1/camera/train", params={"classroom_code": "CR-101"}).json()
+    assert train_res["trained"] is True
+    assert train_res["train_accuracy"] >= 0.9
+
+    # Detect students present via trained model -> triggers STUDENTS_PRESENT text
+    det_res = client.post(
+        "/api/v1/camera/detect",
+        json={
+            "classroom_code": "CR-101",
+            "mode": "LIVE",
+            "image_base64": make_b64_img(True),
+            "send_alert": True,
+        },
+    ).json()
+    assert det_res["students_present"] is True
+    assert det_res["occupancy_status"] == "ACTIVE"
+    assert det_res["model_used"] == "TRAINED_RANDOM_FOREST"
+    assert det_res["teacher_notification"] is not None
+    assert det_res["teacher_notification"]["event_type"] == "STUDENTS_PRESENT"
