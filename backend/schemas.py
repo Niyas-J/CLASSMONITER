@@ -324,21 +324,28 @@ class AssistantQueryRequest(BaseModel):
 
 
 class TeacherNotificationConfigRequest(BaseModel):
-    """Teacher SMS / WhatsApp alert configuration."""
+    """Teacher SMS / WhatsApp / Push / Webhook alert configuration."""
 
     teacher_name: str | None = Field(default=None, max_length=80)
     teacher_phone: str | None = Field(default=None, max_length=32)
     notify_channel: Literal[
+        "NTFY_PUSH",
+        "WHATSAPP_CALLMEBOT",
+        "TELEGRAM_BOT",
+        "WEBHOOK",
         "WHATSAPP_TWILIO",
         "SMS_TWILIO",
-        "WHATSAPP_CALLMEBOT",
-        "WEBHOOK",
         "DISABLED",
     ] | None = None
     notify_on_free: bool | None = None
     notify_on_presence: bool | None = None
     notify_on_idle_waste: bool | None = None
     notify_cooldown_sec: int | None = Field(default=None, ge=10, le=86400)
+    ntfy_topic: str | None = Field(default=None, max_length=128)
+    callmebot_api_key: str | None = Field(default=None, max_length=128)
+    telegram_bot_token: str | None = Field(default=None, max_length=160)
+    telegram_chat_id: str | None = Field(default=None, max_length=64)
+    notification_webhook_url: str | None = Field(default=None, max_length=512)
 
 
 class TestNotificationRequest(BaseModel):

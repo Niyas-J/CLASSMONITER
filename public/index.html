@@ -543,17 +543,37 @@
 
           <div class="card">
             <div class="card-top" style="margin-bottom:10px;">
-              <span class="card-label">Teacher SMS / WhatsApp Alerts</span>
-              <button class="btn btn-primary" onclick="saveTeacherSettings()">Save Teacher Alerts</button>
+              <span class="card-label">Teacher Instant Alerts (Phone Push / WhatsApp / Telegram / Agent)</span>
+              <div style="display:flex;gap:8px;">
+                <button class="btn" onclick="sendTestFromSettings()">Send Test Now</button>
+                <button class="btn btn-primary" onclick="saveTeacherSettings()">Save Alert Settings</button>
+              </div>
             </div>
             <div class="grid-3">
-              <div><label class="card-label">Teacher Name</label><input id="tName" value="Class Teacher" /></div>
-              <div><label class="card-label">Phone (+91...)</label><input id="tPhone" placeholder="Leave blank to keep current" /></div>
-              <div><label class="card-label">Channel</label><select id="tChan">
-                <option value="WHATSAPP_TWILIO">WHATSAPP_TWILIO</option><option value="SMS_TWILIO">SMS_TWILIO</option>
-                <option value="WHATSAPP_CALLMEBOT">WHATSAPP_CALLMEBOT</option><option value="WEBHOOK">WEBHOOK</option><option value="DISABLED">DISABLED</option>
+              <div><label class="card-label">Alert Channel</label><select id="tChan" onchange="updateChannelUI()">
+                <option value="NTFY_PUSH">Instant Phone Alert (ntfy.sh — Easiest, No API Key)</option>
+                <option value="WHATSAPP_CALLMEBOT">WhatsApp (CallMeBot — Free Key)</option>
+                <option value="TELEGRAM_BOT">Telegram Bot (Free Instant Text)</option>
+                <option value="WEBHOOK">Automation Agent Webhook (Zapier / Make / n8n)</option>
+                <option value="WHATSAPP_TWILIO">WhatsApp (Twilio)</option>
+                <option value="SMS_TWILIO">SMS (Twilio)</option>
+                <option value="DISABLED">Disabled</option>
               </select></div>
+              <div><label class="card-label">Teacher Name</label><input id="tName" value="Class Teacher" /></div>
+              <div><label class="card-label">Cooldown (seconds)</label><input id="tCool" type="number" min="10" max="86400" value="60" /></div>
             </div>
+
+            <div id="chanHelpBox" class="card-sub" style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;padding:9px 12px;margin:10px 0;color:#1E3A8A;"></div>
+
+            <div class="grid-3">
+              <div id="ntfyWrap"><label class="card-label">ntfy.sh Topic Name (secret channel)</label><input id="tNtfyTopic" placeholder="e.g. smartclass-cr101-alert" /></div>
+              <div id="phoneWrap"><label class="card-label">Teacher Phone (+91...)</label><input id="tPhone" placeholder="Leave blank to keep current" /></div>
+              <div id="callmebotWrap"><label class="card-label">CallMeBot API Key</label><input id="tCallMeBotKey" type="password" placeholder="Paste CallMeBot key (blank to keep)" /></div>
+              <div id="tgTokenWrap"><label class="card-label">Telegram Bot Token</label><input id="tTgToken" type="password" placeholder="From @BotFather (blank to keep)" /></div>
+              <div id="tgChatWrap"><label class="card-label">Telegram Chat ID</label><input id="tTgChat" placeholder="e.g. 123456789" /></div>
+              <div id="webhookWrap"><label class="card-label">Agent Webhook URL (n8n / Zapier / Make)</label><input id="tWebhookUrl" placeholder="https://hook.eu2.make.com/..." /></div>
+            </div>
+
             <div style="display:flex;flex-wrap:wrap;gap:16px;margin-top:10px;font-size:0.84rem;">
               <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="tOnFree" /> Text when Classroom FREE</label>
               <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="tOnPres" /> Text when Students Present</label>
@@ -594,10 +614,17 @@
       if (n) {
         document.getElementById("tName").value = n.teacher_name || "Class Teacher";
         document.getElementById("tPhone").placeholder = `Current: ${n.teacher_phone_masked} (blank to keep)`;
-        document.getElementById("tChan").value = n.notify_channel || "WHATSAPP_TWILIO";
+        document.getElementById("tChan").value = n.notify_channel || "NTFY_PUSH";
+        document.getElementById("tCool").value = n.notify_cooldown_sec || 60;
+        document.getElementById("tNtfyTopic").value = n.ntfy_topic || "";
+        document.getElementById("tCallMeBotKey").placeholder = n.callmebot_key_set ? "Saved (leave blank to keep)" : "Paste CallMeBot key";
+        document.getElementById("tTgToken").placeholder = n.telegram_token_set ? "Saved (leave blank to keep)" : "From @BotFather";
+        document.getElementById("tTgChat").value = n.telegram_chat_id || "";
+        document.getElementById("tWebhookUrl").placeholder = n.webhook_url_set ? "Saved (enter new URL to replace)" : "https://hooks.zapier.com/...";
         document.getElementById("tOnFree").checked = !!n.notify_on_free;
         document.getElementById("tOnPres").checked = !!n.notify_on_presence;
         document.getElementById("tOnWaste").checked = !!n.notify_on_idle_waste;
+        updateChannelUI();
       }
     }
 
@@ -1092,18 +1119,57 @@
       syncSnapshot(true);
     }
 
+    function updateChannelUI() {
+      const ch = document.getElementById("tChan")?.value || "NTFY_PUSH";
+      const show = (id, yes) => { const el = document.getElementById(id); if (el) el.style.display = yes ? "block" : "none"; };
+      show("ntfyWrap", ch === "NTFY_PUSH");
+      show("phoneWrap", ch === "WHATSAPP_CALLMEBOT" || ch === "WHATSAPP_TWILIO" || ch === "SMS_TWILIO" || ch === "WEBHOOK");
+      show("callmebotWrap", ch === "WHATSAPP_CALLMEBOT");
+      show("tgTokenWrap", ch === "TELEGRAM_BOT");
+      show("tgChatWrap", ch === "TELEGRAM_BOT");
+      show("webhookWrap", ch === "WEBHOOK");
+
+      const help = {
+        NTFY_PUSH: "<b>Easiest (10 sec, Free, No API Key):</b> Install the <b>ntfy</b> app on your phone (or open <b>ntfy.sh</b>), subscribe to a secret topic name (e.g. <code>smartclass-cr101-yourname</code>), enter the exact same topic below, and click Save.",
+        WHATSAPP_CALLMEBOT: "<b>Free WhatsApp:</b> Save <code>+34 644 52 74 88</code>, send <code>I allow callmebot to send me messages</code> on WhatsApp to get your free API key, then enter your phone + API key below.",
+        TELEGRAM_BOT: "<b>Free Telegram:</b> Message <code>@BotFather</code> on Telegram (<code>/newbot</code>) to get a Bot Token, and message <code>@userinfobot</code> for your Chat ID.",
+        WEBHOOK: "<b>Any Agent (Zapier / Make / n8n / IFTTT / SMS Gateway):</b> Paste your webhook URL below. Every alert sends JSON with <code>event_type</code>, <code>classroom_code</code>, <code>phone</code>, and <code>message</code>.",
+        WHATSAPP_TWILIO: "<b>Twilio WhatsApp:</b> Requires <code>TWILIO_ACCOUNT_SID</code> and <code>TWILIO_AUTH_TOKEN</code> in <code>.env</code> or Vercel Environment Variables.",
+        SMS_TWILIO: "<b>Twilio SMS:</b> Requires <code>TWILIO_ACCOUNT_SID</code>, <code>TWILIO_AUTH_TOKEN</code>, and <code>TWILIO_FROM_NUMBER</code> in <code>.env</code> or Vercel Environment Variables.",
+        DISABLED: "Teacher notifications are currently disabled."
+      };
+      setEl("chanHelpBox", help[ch] || "", true);
+    }
+
     async function saveTeacherSettings() {
       const body = {
         teacher_name: document.getElementById("tName").value.trim() || "Class Teacher",
         notify_channel: document.getElementById("tChan").value,
+        notify_cooldown_sec: parseInt(document.getElementById("tCool").value, 10) || 60,
         notify_on_free: document.getElementById("tOnFree").checked,
         notify_on_presence: document.getElementById("tOnPres").checked,
-        notify_on_idle_waste: document.getElementById("tOnWaste").checked
+        notify_on_idle_waste: document.getElementById("tOnWaste").checked,
+        ntfy_topic: document.getElementById("tNtfyTopic").value.trim(),
+        telegram_chat_id: document.getElementById("tTgChat").value.trim()
       };
       const phone = document.getElementById("tPhone").value.trim();
       if (phone) body.teacher_phone = phone;
+      const cmb = document.getElementById("tCallMeBotKey").value.trim();
+      if (cmb) body.callmebot_api_key = cmb;
+      const tgTok = document.getElementById("tTgToken").value.trim();
+      if (tgTok) body.telegram_bot_token = tgTok;
+      const hook = document.getElementById("tWebhookUrl").value.trim();
+      if (hook) body.notification_webhook_url = hook;
+
       await apiPost("/api/v1/notifications/settings", body);
-      showToast("notifToast", "Teacher alert settings saved!", true);
+      showToast("notifToast", "Alert settings saved! Click 'Send Test Now' to verify.", true);
+      syncSnapshot(true);
+    }
+
+    async function sendTestFromSettings() {
+      await saveTeacherSettings();
+      const res = await apiPost("/api/v1/notifications/test", { classroom_code: classroomCode, event_type: "MANUAL_TEST" });
+      showToast("notifToast", `${res.status}: ${res.provider_response}`, res.status === "SENT");
       syncSnapshot(true);
     }
 

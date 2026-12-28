@@ -1188,14 +1188,24 @@ def get_teacher_notifications(
     settings = get_settings()
 
     phone_raw = get_system_setting(db, "teacher_phone", "")
-    channel = get_system_setting(db, "notify_channel", "WHATSAPP_TWILIO")
+    channel = get_system_setting(db, "notify_channel", "NTFY_PUSH")
+    ntfy_topic = get_system_setting(db, "ntfy_topic", "")
+    callmebot_key = get_system_setting(db, "callmebot_api_key", "") or (settings.callmebot_api_key or "")
+    tg_token = get_system_setting(db, "telegram_bot_token", "")
+    tg_chat = get_system_setting(db, "telegram_chat_id", "")
+    webhook_url = get_system_setting(db, "notification_webhook_url", "") or (settings.notification_webhook_url or "")
+
     provider_ready = False
-    if channel in ("WHATSAPP_TWILIO", "SMS_TWILIO"):
+    if channel == "NTFY_PUSH":
+        provider_ready = bool(ntfy_topic.strip())
+    elif channel == "TELEGRAM_BOT":
+        provider_ready = bool(tg_token.strip() and tg_chat.strip())
+    elif channel in ("WHATSAPP_TWILIO", "SMS_TWILIO"):
         provider_ready = bool(settings.twilio_account_sid and settings.twilio_auth_token and phone_raw)
     elif channel == "WHATSAPP_CALLMEBOT":
-        provider_ready = bool(settings.callmebot_api_key and phone_raw)
+        provider_ready = bool(callmebot_key.strip() and phone_raw)
     elif channel == "WEBHOOK":
-        provider_ready = bool(settings.notification_webhook_url)
+        provider_ready = bool(webhook_url.strip())
 
     logs = (
         db.query(NotificationLog)
@@ -1213,9 +1223,14 @@ def get_teacher_notifications(
             "teacher_phone_set": bool(phone_raw.strip()),
             "notify_channel": channel,
             "notify_on_free": get_system_setting(db, "notify_on_free", "true").lower() == "true",
-            "notify_on_presence": get_system_setting(db, "notify_on_presence", "false").lower() == "true",
+            "notify_on_presence": get_system_setting(db, "notify_on_presence", "true").lower() == "true",
             "notify_on_idle_waste": get_system_setting(db, "notify_on_idle_waste", "true").lower() == "true",
             "notify_cooldown_sec": int(get_system_setting(db, "notify_cooldown_sec", "300") or "300"),
+            "ntfy_topic": ntfy_topic,
+            "callmebot_key_set": bool(callmebot_key.strip()),
+            "telegram_chat_id": tg_chat,
+            "telegram_token_set": bool(tg_token.strip()),
+            "webhook_url_set": bool(webhook_url.strip()),
             "provider_ready": provider_ready,
         },
         "logs": [
@@ -1248,6 +1263,11 @@ def update_teacher_notification_settings(
         "notify_on_presence": str(req.notify_on_presence).lower() if req.notify_on_presence is not None else None,
         "notify_on_idle_waste": str(req.notify_on_idle_waste).lower() if req.notify_on_idle_waste is not None else None,
         "notify_cooldown_sec": str(req.notify_cooldown_sec) if req.notify_cooldown_sec is not None else None,
+        "ntfy_topic": req.ntfy_topic.strip() if req.ntfy_topic is not None else None,
+        "callmebot_api_key": req.callmebot_api_key.strip() if req.callmebot_api_key else None,
+        "telegram_bot_token": req.telegram_bot_token.strip() if req.telegram_bot_token else None,
+        "telegram_chat_id": req.telegram_chat_id.strip() if req.telegram_chat_id is not None else None,
+        "notification_webhook_url": req.notification_webhook_url.strip() if req.notification_webhook_url else None,
     }
     for k, v in updates.items():
         if v is None:

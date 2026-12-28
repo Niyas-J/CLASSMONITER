@@ -474,3 +474,50 @@ def test_zero_offset_zero_and_live_snapshot(client):
     assert data["active_mode"] == "LIVE"
     assert data["live_device"]["connection_status"] == "ONLINE"
     assert len(data["readings"]) >= 1
+
+
+def test_easy_in_ui_notification_channels(client, monkeypatch):
+    sent_calls = []
+
+    class _MockResp:
+        status_code = 200
+        text = "ok"
+
+        def json(self):
+            return {"ok": True}
+
+    def _fake_post(url, **kwargs):
+        sent_calls.append((url, kwargs))
+        return _MockResp()
+
+    monkeypatch.setattr("backend.services.notifications.requests.post", _fake_post)
+
+    # 1. Zero-key ntfy.sh push alert configured purely from UI settings
+    assert client.post(
+        "/api/v1/notifications/settings",
+        json={"notify_channel": "NTFY_PUSH", "ntfy_topic": "smartclass-test-topic"},
+    ).status_code == 200
+    r_ntfy = client.post("/api/v1/notifications/test", json={"classroom_code": "CR-101", "event_type": "MANUAL_TEST"})
+    assert r_ntfy.status_code == 200
+    assert r_ntfy.json()["status"] == "SENT"
+    assert "ntfy.sh/smartclass-test-topic" in sent_calls[-1][0]
+
+    # 2. Telegram bot configured purely from UI settings
+    assert client.post(
+        "/api/v1/notifications/settings",
+        json={"notify_channel": "TELEGRAM_BOT", "telegram_bot_token": "123:ABC", "telegram_chat_id": "99999"},
+    ).status_code == 200
+    r_tg = client.post("/api/v1/notifications/test", json={"classroom_code": "CR-101", "event_type": "MANUAL_TEST"})
+    assert r_tg.status_code == 200
+    assert r_tg.json()["status"] == "SENT"
+    assert "api.telegram.org/bot123:ABC/sendMessage" in sent_calls[-1][0]
+
+    # 3. Webhook agent (Zapier / Make / n8n) configured purely from UI settings
+    assert client.post(
+        "/api/v1/notifications/settings",
+        json={"notify_channel": "WEBHOOK", "notification_webhook_url": "https://hooks.example.com/trigger"},
+    ).status_code == 200
+    r_hook = client.post("/api/v1/notifications/test", json={"classroom_code": "CR-101", "event_type": "CLASSROOM_FREE"})
+    assert r_hook.status_code == 200
+    assert r_hook.json()["status"] == "SENT"
+    assert sent_calls[-1][0] == "https://hooks.example.com/trigger"
