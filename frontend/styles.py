@@ -187,7 +187,7 @@ def render_mode_banner(mode: str, esp32_status: str, last_seen: str | None) -> N
             """,
             unsafe_allow_html=True,
         )
-    else:
+    elif mode == "DEMO":
         st.markdown(
             f"""
             <div class="mode-bar mode-bar-demo">
@@ -198,7 +198,21 @@ def render_mode_banner(mode: str, esp32_status: str, last_seen: str | None) -> N
                     </span>
                 </div>
                 <div style="font-size:0.8rem;color:#64748B;">
-                    Switch to <b>LIVE</b> in System Settings when hardware is connected
+                    Switch to <b>LIVE</b> in Settings when hardware is connected
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            f"""
+            <div class="mode-bar">
+                <div>
+                    {status_pill("SYNCING", "slate")}
+                    <span style="margin-left:8px;font-size:0.86rem;color:#111827;font-weight:500;">
+                        Reconnecting to backend...
+                    </span>
                 </div>
             </div>
             """,

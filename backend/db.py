@@ -4,7 +4,7 @@ from contextlib import contextmanager
 import logging
 from typing import Generator
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -23,8 +23,9 @@ def init_engine(database_url: str | None = None):
     settings = get_settings()
     url = database_url or settings.resolved_database_url
     connect_args = {}
-    if url.startswith("sqlite"):
-        connect_args = {"check_same_thread": False}
+    is_sqlite = url.startswith("sqlite")
+    if is_sqlite:
+        connect_args = {"check_same_thread": False, "timeout": 30}
     _engine = create_engine(
         url,
         pool_pre_ping=True,
@@ -32,6 +33,15 @@ def init_engine(database_url: str | None = None):
         connect_args=connect_args,
         future=True,
     )
+    if is_sqlite:
+        @event.listens_for(_engine, "connect")
+        def _configure_sqlite_pragmas(dbapi_connection, _connection_record):
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA journal_mode=WAL;")
+            cursor.execute("PRAGMA synchronous=NORMAL;")
+            cursor.execute("PRAGMA busy_timeout=15000;")
+            cursor.close()
+
     _SessionLocal = sessionmaker(bind=_engine, autocommit=False, autoflush=False, expire_on_commit=False)
     return _engine
 

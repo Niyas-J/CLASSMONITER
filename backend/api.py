@@ -11,7 +11,7 @@ from typing import Literal
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from backend.config import get_settings
@@ -128,6 +128,9 @@ app.add_middleware(
 )
 
 
+_last_known_mode: str | None = None
+
+
 def _verify_api_key(x_api_key: str | None = Header(default=None)) -> None:
     settings = get_settings()
     if settings.esp32_api_key and x_api_key != settings.esp32_api_key:
@@ -135,9 +138,33 @@ def _verify_api_key(x_api_key: str | None = Header(default=None)) -> None:
 
 
 def _active_mode(db: Session, mode_override: str | None = None) -> str:
+    global _last_known_mode
     if mode_override in ("LIVE", "DEMO"):
         return mode_override
-    return get_system_setting(db, "app_mode", get_settings().app_mode).upper()
+    mode = get_system_setting(db, "app_mode", _last_known_mode or get_settings().app_mode).upper()
+    if mode in ("LIVE", "DEMO"):
+        _last_known_mode = mode
+        return mode
+    return _last_known_mode or "DEMO"
+
+
+def _pick_primary_device(db: Session, classroom_id: int | None, mode: str) -> Device | None:
+    q = db.query(Device).filter(Device.mode == mode)
+    if classroom_id is not None:
+        q = q.filter(Device.classroom_id == classroom_id)
+    devices = q.all()
+    if not devices and mode == "LIVE":
+        q2 = db.query(Device).filter(Device.mode == "LIVE")
+        if classroom_id is not None:
+            q2 = q2.filter(Device.classroom_id == classroom_id)
+        devices = q2.all()
+    if not devices:
+        return None
+    devices.sort(
+        key=lambda d: (d.connection_status == "ONLINE", d.last_seen_at or datetime.min, d.id),
+        reverse=True,
+    )
+    return devices[0]
 
 
 def _resolve_classroom(db: Session, classroom_code: str | None) -> Classroom:
@@ -166,8 +193,16 @@ def serve_web_dashboard():
 
 @app.get("/api/v1/health")
 def health_check(db: Session = Depends(get_db)):
-    ok, msg = check_db_health()
-    mode = get_system_setting(db, "app_mode", "DEMO") if ok else "UNKNOWN"
+    global _last_known_mode
+    try:
+        db.execute(text("SELECT 1"))
+        ok, msg = True, "Database connected"
+        mode = get_system_setting(db, "app_mode", _last_known_mode or get_settings().app_mode).upper()
+        if mode in ("LIVE", "DEMO"):
+            _last_known_mode = mode
+    except Exception as exc:
+        ok, msg = False, str(exc)
+        mode = _last_known_mode or "UNKNOWN"
     return {
         "status": "ok" if ok else "degraded",
         "database": msg,
@@ -179,6 +214,7 @@ def health_check(db: Session = Depends(get_db)):
 @app.post("/api/v1/telemetry", dependencies=[Depends(_verify_api_key)])
 def ingest_live_telemetry(raw_body: dict = Body(...), db: Session = Depends(get_db)):
     """Receive real JSON telemetry (canonical nested or flat ESP32 format). Always stored as LIVE."""
+    global _last_known_mode
     if "sensors" in raw_body:
         payload = TelemetryPayload.model_validate(raw_body)
     else:
@@ -192,6 +228,7 @@ def ingest_live_telemetry(raw_body: dict = Body(...), db: Session = Depends(get_
         mode_row.setting_value = "LIVE"
     elif not mode_row:
         db.add(SystemSetting(setting_key="app_mode", setting_value="LIVE"))
+    _last_known_mode = "LIVE"
 
     return process_telemetry(db, payload, mode="LIVE", commit_each=False)
 
@@ -850,12 +887,14 @@ def get_all_settings(classroom_code: str | None = None, db: Session = Depends(ge
 
 @app.post("/api/v1/settings/mode")
 def set_app_mode(req: ModeUpdateRequest, db: Session = Depends(get_db)):
+    global _last_known_mode
     row = db.query(SystemSetting).filter(SystemSetting.setting_key == "app_mode").first()
     if not row:
         row = SystemSetting(setting_key="app_mode", setting_value=req.mode)
         db.add(row)
     else:
         row.setting_value = req.mode
+    _last_known_mode = req.mode
     return {"status": "ok", "app_mode": req.mode}
 
 
@@ -1354,12 +1393,7 @@ def scan_live_hardware(
     except ImportError:
         usb_scan_supported = False
 
-    dev = (
-        db.query(Device)
-        .filter(Device.classroom_id == classroom.id, Device.mode == "LIVE")
-        .order_by(Device.last_seen_at.desc())
-        .first()
-    )
+    dev = _pick_primary_device(db, classroom.id, "LIVE")
     latest_live = (
         db.query(SensorReading)
         .filter(SensorReading.classroom_id == classroom.id, SensorReading.mode == "LIVE")
@@ -1371,12 +1405,19 @@ def scan_live_hardware(
     lm393_role = get_system_setting(db, "lm393_role", "PIR")
 
     esp_online = bool(dev and dev.connection_status == "ONLINE")
+    if esp_online and dev and dev.ip_address:
+        conn_label = dev.ip_address if str(dev.ip_address).startswith("USB") else f"Wi-Fi ({dev.ip_address})"
+    elif usb_ports:
+        conn_label = usb_ports[0]["port"]
+    else:
+        conn_label = "Unplugged"
+
     components = [
         {
             "component": "ESP32 Microcontroller",
             "detected": esp_online or any(u["esp32_likely"] for u in usb_ports),
             "status": dev.connection_status if dev else ("USB_DETECTED" if usb_ports else "NOT DETECTED"),
-            "connection": f"Wi-Fi ({dev.ip_address})" if esp_online and dev and dev.ip_address else (usb_ports[0]["port"] if usb_ports else "Unplugged"),
+            "connection": conn_label,
             "configured_model": dev.board_type if dev else "ESP32-DevKit-V1",
         },
         {
@@ -1388,7 +1429,7 @@ def scan_live_hardware(
         },
         {
             "component": f"Digital / Presence Sensor ({lm393_role})",
-            "detected": bool(latest_live and (latest_live.ldr_valid or latest_live.sound_valid or latest_live.motion_detected)),
+            "detected": bool(latest_live and (esp_online or latest_live.ldr_valid or latest_live.sound_valid or latest_live.motion_detected)),
             "status": (dev.pir_status if dev and dev.pir_status != "UNKNOWN" else "NOT DETECTED"),
             "connection": "GPIO 27 (Digital)",
             "configured_model": f"LM393 -> {lm393_role}",
@@ -1457,4 +1498,49 @@ def bind_hardware_component(
         "dht_model": req.dht_model,
         "lm393_role": req.lm393_role,
         "current_sensor_model": req.current_sensor_model,
+    }
+
+
+@app.get("/api/v1/live-snapshot")
+def get_live_snapshot(
+    classroom_code: str | None = None,
+    mode: Literal["LIVE", "DEMO"] | None = None,
+    db: Session = Depends(get_db),
+):
+    """Single-request snapshot for smooth, zero-blink live dashboard updates."""
+    m = _active_mode(db, mode)
+    classroom = _resolve_classroom(db, classroom_code)
+    code = classroom.code
+
+    summary = get_overview_summary(mode=m, db=db)
+    readings_data = get_readings(classroom_code=code, mode=m, limit=15, db=db)
+    occupancy = get_occupancy(classroom_code=code, mode=m, limit=10, db=db)
+    energy = get_energy_analytics(classroom_code=code, mode=m, limit=15, db=db)
+    comfort = get_comfort_analysis(classroom_code=code, mode=m, db=db)
+    anomalies = get_anomalies(classroom_code=code, mode=m, db=db)
+    recommendations = get_recommendations(classroom_code=code, mode=m, db=db)
+    alerts = get_alerts(mode=m, include_resolved=False, db=db)
+    notifications = get_teacher_notifications(classroom_code=code, mode=m, limit=10, db=db)
+    hardware_scan = scan_live_hardware(classroom_code=code, db=db)
+    settings_data = get_all_settings(classroom_code=code, db=db)
+    live_devices = get_devices(mode="LIVE", db=db)
+    camera_status = get_camera_model_status(db, classroom)
+
+    return {
+        "active_mode": m,
+        "classroom_code": code,
+        "server_time_utc": datetime.utcnow().isoformat(),
+        "summary": summary,
+        "readings": readings_data.get("readings", []),
+        "occupancy": occupancy,
+        "energy": energy,
+        "comfort": comfort,
+        "anomalies": anomalies,
+        "recommendations": recommendations.get("recommendations", []),
+        "alerts": alerts,
+        "notifications": notifications,
+        "hardware_scan": hardware_scan,
+        "settings": settings_data,
+        "live_device": (live_devices.get("devices") or [None])[0],
+        "camera_status": camera_status,
     }

@@ -8,15 +8,19 @@
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
   <style>
     :root {
-      --bg: #F7F8FA;
+      --bg: #F5F7FB;
       --card: #FFFFFF;
-      --text: #111827;
+      --text: #0F172A;
       --muted: #64748B;
       --border: #E2E8F0;
       --accent: #2563EB;
+      --accent-soft: #EFF6FF;
       --green: #16A34A;
+      --green-soft: #DCFCE7;
       --amber: #D97706;
+      --amber-soft: #FEF3C7;
       --red: #DC2626;
+      --red-soft: #FEE2E2;
     }
     * { box-sizing: border-box; }
     body {
@@ -26,9 +30,10 @@
       color: var(--text);
       display: flex;
       min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
     }
     aside {
-      width: 245px;
+      width: 240px;
       background: #FFFFFF;
       border-right: 1px solid var(--border);
       padding: 20px 14px;
@@ -37,68 +42,93 @@
       gap: 6px;
       flex-shrink: 0;
     }
-    .brand-title { font-size: 1.05rem; font-weight: 700; color: var(--text); }
-    .brand-sub { font-size: 0.78rem; color: var(--muted); margin-bottom: 8px; }
+    .brand-title { font-size: 1.08rem; font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
+    .brand-sub { font-size: 0.78rem; color: var(--muted); margin-top: 2px; margin-bottom: 10px; }
     .nav-btn {
       text-align: left;
       border: none;
       background: transparent;
-      padding: 9px 12px;
-      border-radius: 8px;
+      padding: 10px 12px;
+      border-radius: 9px;
       font-size: 0.88rem;
       font-weight: 500;
-      color: var(--text);
+      color: #334155;
       cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      transition: background 0.15s ease, color 0.15s ease;
     }
-    .nav-btn:hover { background: #F1F5F9; }
-    .nav-btn.active { background: #EFF6FF; color: var(--accent); font-weight: 600; }
+    .nav-btn:hover { background: #F1F5F9; color: var(--text); }
+    .nav-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
     main { flex: 1; padding: 22px 28px; max-width: 1180px; overflow-x: hidden; }
     .mode-bar {
       background: var(--card);
       border: 1px solid var(--border);
       border-left: 4px solid var(--amber);
-      border-radius: 10px;
-      padding: 10px 14px;
+      border-radius: 12px;
+      padding: 11px 16px;
       margin-bottom: 18px;
       display: flex;
       justify-content: space-between;
       align-items: center;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 10px;
       font-size: 0.85rem;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+      transition: border-color 0.2s ease;
     }
     .mode-bar.live { border-left-color: var(--green); }
-    .page-title { font-size: 1.45rem; font-weight: 700; margin: 0 0 2px 0; }
-    .page-sub { font-size: 0.88rem; color: var(--muted); margin: 0 0 16px 0; }
-    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .live-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      margin-right: 6px;
+      box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.2);
+    }
+    .page-title { font-size: 1.4rem; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 3px 0; }
+    .page-sub { font-size: 0.86rem; color: var(--muted); margin: 0 0 16px 0; }
+
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 12px; margin-bottom: 14px; }
     .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; margin-bottom: 14px; }
     .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; margin-bottom: 14px; }
+
     .card {
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 14px 16px;
+      padding: 15px 17px;
       box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      margin-bottom: 12px;
     }
-    .card-top { display: flex; justify-content: space-between; align-items: center; }
+    .grid-4 .card, .grid-3 .card, .grid-2 .card { margin-bottom: 0; }
+    .card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     .card-label { font-size: 0.78rem; font-weight: 600; color: var(--muted); }
-    .card-val { font-size: 1.55rem; font-weight: 700; margin-top: 6px; font-variant-numeric: tabular-nums; }
+    .card-val { font-size: 1.52rem; font-weight: 700; margin-top: 6px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
     .card-sub { font-size: 0.79rem; color: var(--muted); margin-top: 5px; line-height: 1.45; }
+
     .pill {
-      display: inline-block;
+      display: inline-flex;
+      align-items: center;
       padding: 2px 9px;
       border-radius: 999px;
       font-size: 0.70rem;
       font-weight: 600;
       text-transform: uppercase;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
     }
-    .p-green { background: #DCFCE7; color: var(--green); }
-    .p-amber { background: #FEF3C7; color: var(--amber); }
-    .p-red   { background: #FEE2E2; color: var(--red); }
-    .p-blue  { background: #DBEAFE; color: var(--accent); }
+    .p-green { background: var(--green-soft); color: var(--green); }
+    .p-amber { background: var(--amber-soft); color: var(--amber); }
+    .p-red   { background: var(--red-soft); color: var(--red); }
+    .p-blue  { background: var(--accent-soft); color: var(--accent); }
     .p-slate { background: #F1F5F9; color: var(--muted); }
+
     .btn {
-      padding: 8px 13px;
+      padding: 8px 14px;
       border-radius: 8px;
       border: 1px solid var(--border);
       background: #FFFFFF;
@@ -106,42 +136,74 @@
       font-size: 0.84rem;
       font-weight: 500;
       cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
     }
-    .btn:hover { background: #F8FAFC; }
+    .btn:hover { background: #F8FAFC; border-color: #CBD5E1; }
     .btn-primary { background: var(--accent); border-color: var(--accent); color: #FFFFFF; }
+    .btn-primary:hover { background: #1D4ED8; }
     .btn-green { background: var(--green); border-color: var(--green); color: #FFFFFF; }
+    .btn-green:hover { background: #15803D; }
     .btn-amber { background: var(--amber); border-color: var(--amber); color: #FFFFFF; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
-    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; }
-    .section-title { font-size: 0.96rem; font-weight: 600; margin: 14px 0 8px 0; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    .alert-box {
-      padding: 11px 14px;
-      border-radius: 10px;
-      border: 1px solid #BFDBFE;
-      background: #EFF6FF;
-      color: #1E3A8A;
-      font-size: 0.84rem;
-      margin-bottom: 14px;
+    .btn-red { background: var(--red); border-color: var(--red); color: #FFFFFF; }
+
+    input, select {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.85rem;
+      color: var(--text);
+      background: #FFFFFF;
+      margin-top: 4px;
     }
+    input[type="checkbox"] { width: auto; margin: 0; }
+    input:focus, select:focus { outline: 2px solid #BFDBFE; border-color: var(--accent); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.03em; }
+    .section-title { font-size: 0.94rem; font-weight: 600; color: #1E293B; margin: 16px 0 8px 0; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .toast {
+      padding: 9px 12px;
+      border-radius: 8px;
+      font-size: 0.82rem;
+      margin-top: 8px;
+      display: none;
+    }
+    .toast.show { display: block; }
+    .toast.ok { background: var(--green-soft); color: #14532D; }
+    .toast.err { background: var(--red-soft); color: #7F1D1D; }
+
     .video-box {
       position: relative;
       background: #0F172A;
       border-radius: 10px;
       overflow: hidden;
-      min-height: 250px;
+      min-height: 245px;
       display: flex;
       align-items: center;
       justify-content: center;
     }
     .video-box video, .video-box canvas {
       width: 100%;
-      max-height: 300px;
+      max-height: 290px;
       object-fit: cover;
       display: block;
     }
     .video-box canvas { position: absolute; top: 0; left: 0; pointer-events: none; }
+    .log-box {
+      background: #F8FAFC;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 11px;
+      font-family: ui-monospace, monospace;
+      font-size: 12px;
+      height: 110px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      margin: 0;
+    }
     @media (max-width: 820px) {
       body { flex-direction: column; }
       aside { width: 100%; border-right: none; border-bottom: 1px solid var(--border); flex-direction: row; flex-wrap: wrap; }
@@ -153,36 +215,44 @@
   <aside>
     <div>
       <div class="brand-title">Smart Classroom</div>
-      <div class="brand-sub">Comfort &amp; Energy Optimization</div>
-      <div id="sidebarModePill" style="margin-bottom:8px;"></div>
+      <div class="brand-sub">Live Comfort &amp; Energy Monitor</div>
+      <div id="sidebarBadges" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;"></div>
     </div>
-    <button class="nav-btn active" data-page="dashboard">Dashboard</button>
-    <button class="nav-btn" data-page="live">Live Monitoring</button>
-    <button class="nav-btn" data-page="occupancy">Occupancy &amp; Live Camera</button>
-    <button class="nav-btn" data-page="energy">Energy Monitoring</button>
-    <button class="nav-btn" data-page="comfort">Comfort Analysis</button>
-    <button class="nav-btn" data-page="ai">AI Anomaly Detection</button>
-    <button class="nav-btn" data-page="recommendations">Smart Recommendations</button>
-    <button class="nav-btn" data-page="hardware">Hardware Connection</button>
-    <button class="nav-btn" data-page="settings">System Settings</button>
-    <div style="margin-top:auto;padding-top:12px;">
-      <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--muted);margin-bottom:8px;cursor:pointer;">
-        <input type="checkbox" id="autoLiveChk" checked /> Auto Live (2s)
+    <button class="nav-btn active" data-page="dashboard">Live Dashboard</button>
+    <button class="nav-btn" data-page="presence">Presence &amp; Camera</button>
+    <button class="nav-btn" data-page="hardware">Hardware &amp; USB</button>
+    <button class="nav-btn" data-page="settings">Settings</button>
+    <div style="margin-top:auto;padding-top:14px;border-top:1px solid var(--border);">
+      <label style="display:flex;align-items:center;gap:7px;font-size:0.8rem;color:var(--muted);margin-bottom:8px;cursor:pointer;">
+        <input type="checkbox" id="autoLiveChk" checked /> Smooth Live Sync (2s)
       </label>
-      <button class="btn" style="width:100%;" onclick="refreshAll()">Refresh Data</button>
+      <button class="btn" style="width:100%;" onclick="syncSnapshot(true)">Sync Now</button>
     </div>
   </aside>
 
   <main>
-    <div id="modeBar" class="mode-bar">Loading system status...</div>
-    <div id="content"></div>
+    <div id="modeBar" class="mode-bar">Connecting to classroom backend...</div>
+    <div id="pageRoot"></div>
   </main>
 
   <script>
     let activePage = "dashboard";
     let activeMode = "DEMO";
     let classroomCode = "CR-101";
+    let lastSnap = null;
+    let builtPage = null;
 
+    // Persistent Web Serial USB state (survives tab switches & live polls!)
+    let usbPort = null;
+    let usbReader = null;
+    let usbStreaming = false;
+    let usbPacketCount = 0;
+    let usbLastLine = "Plug in ESP32 via USB and click Connect USB Device.";
+    let usbLastDispatchAt = 0;
+    let usbReadingsCache = [];
+    let usbLastSeenAt = null;
+
+    // Persistent Camera state
     let camStream = null;
     let cocoModel = null;
     let camAutoTimer = null;
@@ -190,15 +260,20 @@
 
     const pill = (txt, cls) => `<span class="pill p-${cls}">${txt}</span>`;
     const fmtTs = (ts) => ts ? ts.replace("T", " ").slice(0, 19) + " UTC" : "—";
+    const fmtAgo = (ts) => {
+      if (!ts) return "Never";
+      const diff = Math.max(0, Math.round((Date.now() - new Date(ts + (ts.endsWith("Z") ? "" : "Z")).getTime()) / 1000));
+      return diff < 60 ? `${diff}s ago` : `${Math.floor(diff / 60)}m ${diff % 60}s ago`;
+    };
 
     async function apiGet(path) {
       const r = await fetch(path);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return r.json();
     }
-    async function apiPost(path, body = null) {
+    async function apiPost(path, body = null, method = "POST") {
       const r = await fetch(path, {
-        method: "POST",
+        method,
         headers: body ? { "Content-Type": "application/json" } : {},
         body: body ? JSON.stringify(body) : null,
       });
@@ -206,350 +281,672 @@
       return r.json();
     }
 
-    function stopCameraAuto() {
-      if (camAutoTimer) { clearInterval(camAutoTimer); camAutoTimer = null; }
-      camAutoOn = false;
+    function setEl(id, htmlOrText, isHtml = false) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (isHtml) {
+        if (el.innerHTML !== htmlOrText) el.innerHTML = htmlOrText;
+      } else {
+        if (el.textContent !== String(htmlOrText)) el.textContent = String(htmlOrText);
+      }
+    }
+
+    function showToast(id, msg, ok = true) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.className = `toast show ${ok ? "ok" : "err"}`;
+      el.textContent = msg;
+      setTimeout(() => { if (el) el.classList.remove("show"); }, 3500);
     }
 
     document.querySelectorAll(".nav-btn").forEach(btn => {
       btn.addEventListener("click", () => {
-        if (activePage === "occupancy" && btn.dataset.page !== "occupancy") stopCameraAuto();
         document.querySelectorAll(".nav-btn").forEach(b => b.classList.remove("active"));
         btn.classList.add("active");
         activePage = btn.dataset.page;
-        renderPage();
+        builtPage = null;
+        buildPageShell();
+        if (lastSnap) patchPage(lastSnap);
       });
     });
 
-    async function refreshAll() {
-      const health = await apiGet("/api/v1/health");
-      activeMode = health.active_mode || "DEMO";
-      const summary = await apiGet(`/api/v1/summary?mode=${activeMode}`);
-      const esp = summary.esp32_connection_status || "NEVER_CONNECTED";
-      const lastSeen = fmtTs(summary.esp32_last_seen_at);
-
-      document.getElementById("sidebarModePill").innerHTML = pill(`${activeMode} MODE`, activeMode === "LIVE" ? "green" : "amber");
-      const bar = document.getElementById("modeBar");
-      bar.className = "mode-bar " + (activeMode === "LIVE" ? "live" : "");
-      bar.innerHTML = activeMode === "LIVE"
-        ? `<div>${pill("LIVE MODE", "green")} <span style="margin-left:8px;">Showing real ESP32 hardware &amp; live camera data</span></div>
-           <div>ESP32: ${pill(esp, esp === "ONLINE" ? "green" : (esp === "OFFLINE" ? "red" : "slate"))} <span class="mono" style="margin-left:8px;">${lastSeen}</span></div>`
-        : `<div>${pill("DEMO MODE", "amber")} <span style="margin-left:8px;">Showing isolated sample telemetry for testing &amp; demonstration</span></div>
-           <div style="color:var(--muted);">Switch to <b>LIVE</b> in System Settings when hardware is connected</div>`;
-
-      await renderPage();
-    }
-
-    async function renderPage() {
-      const root = document.getElementById("content");
+    // =========================================================================
+    // Build Static DOM Shell ONCE per page (Zero Blinking!)
+    // =========================================================================
+    function buildPageShell() {
+      const root = document.getElementById("pageRoot");
+      if (builtPage === activePage) return;
+      builtPage = activePage;
 
       if (activePage === "dashboard") {
-        const [readingsRes, settingsRes, occ, energy, comfort, anom, recs, notif] = await Promise.all([
-          apiGet(`/api/v1/readings?classroom_code=${classroomCode}&mode=${activeMode}&limit=10`),
-          apiGet(`/api/v1/settings?classroom_code=${classroomCode}`),
-          apiGet(`/api/v1/occupancy?classroom_code=${classroomCode}&mode=${activeMode}&limit=10`),
-          apiGet(`/api/v1/energy?classroom_code=${classroomCode}&mode=${activeMode}&limit=10`),
-          apiGet(`/api/v1/comfort?classroom_code=${classroomCode}&mode=${activeMode}`),
-          apiGet(`/api/v1/anomalies?classroom_code=${classroomCode}&mode=${activeMode}`),
-          apiGet(`/api/v1/recommendations?classroom_code=${classroomCode}&mode=${activeMode}`),
-          apiGet(`/api/v1/notifications?classroom_code=${classroomCode}&mode=${activeMode}&limit=3`)
-        ]);
-        const cfg = settingsRes.classroom;
-        const rows = readingsRes.readings || [];
-        const cfgN = notif.config;
-        const presVal = occ.current_status === "ACTIVE" ? "STUDENTS PRESENT" : (occ.current_status === "INACTIVE" ? "CLASSROOM FREE" : "UNKNOWN");
-
-        let envHtml = `<div class="alert-box">No sensor readings yet in ${activeMode} mode. Connect ESP32 or use Live Camera on Occupancy page.</div>`;
-        let engComfortHtml = "";
-        if (rows.length) {
-          const curr = rows[rows.length - 1];
-          const ts = fmtTs(curr.recorded_at);
-          const tOk = curr.dht_valid && curr.temperature_c != null;
-          const hOk = curr.dht_valid && curr.humidity_pct != null;
-          const tStatus = !tOk ? pill("Not Connected", "red") : (curr.temperature_c >= cfg.comfort_temp_min && curr.temperature_c <= cfg.comfort_temp_max ? pill("Normal", "green") : pill("Warning", "amber"));
-          const hStatus = !hOk ? pill("Not Connected", "red") : (curr.humidity_pct >= cfg.comfort_humidity_min && curr.humidity_pct <= cfg.comfort_humidity_max ? pill("Normal", "green") : pill("Warning", "amber"));
-          const lVal = curr.estimated_lux != null ? `${curr.estimated_lux.toFixed(0)} lux` : (curr.ldr_raw != null ? `ADC ${curr.ldr_raw}` : "NOT CONNECTED");
-          const sVal = curr.estimated_db != null ? `${curr.estimated_db.toFixed(1)} dB` : (curr.sound_raw != null ? `ADC ${curr.sound_raw}` : "NOT CONNECTED");
-          const pVal = curr.current_valid && energy.latest.power_w != null ? `${energy.latest.power_w.toFixed(2)} W` : "NOT CONFIGURED";
-
-          envHtml = `
-            <div class="section-title">Environmental Conditions</div>
-            <div class="grid-4">
-              <div class="card"><div class="card-top"><span class="card-label">Temperature (°C)</span>${tStatus}</div>
-                <div class="card-val">${tOk ? curr.temperature_c.toFixed(1) + " °C" : "NOT CONNECTED"}</div>
-                <div class="card-sub">Target: ${cfg.comfort_temp_min}–${cfg.comfort_temp_max} °C<br/><span class="mono">${ts}</span></div></div>
-              <div class="card"><div class="card-top"><span class="card-label">Humidity (%)</span>${hStatus}</div>
-                <div class="card-val">${hOk ? curr.humidity_pct.toFixed(1) + " %" : "NOT CONNECTED"}</div>
-                <div class="card-sub">Target: ${cfg.comfort_humidity_min}–${cfg.comfort_humidity_max} %<br/><span class="mono">${ts}</span></div></div>
-              <div class="card"><div class="card-top"><span class="card-label">Light Intensity</span>${pill(curr.ldr_valid ? "Active" : "Not Connected", curr.ldr_valid ? "blue" : "red")}</div>
-                <div class="card-val">${lVal}</div>
-                <div class="card-sub">LDR ${curr.ldr_mode}<br/><span class="mono">${ts}</span></div></div>
-              <div class="card"><div class="card-top"><span class="card-label">Noise Level</span>${pill(curr.sound_valid ? "Active" : "Not Connected", curr.sound_valid ? "blue" : "red")}</div>
-                <div class="card-val">${sVal}</div>
-                <div class="card-sub">Sound ${curr.sound_mode}<br/><span class="mono">${ts}</span></div></div>
-            </div>`;
-          engComfortHtml = `
-            <div class="section-title">Energy, Comfort &amp; AI Summary</div>
-            <div class="grid-3">
-              <div class="card"><div class="card-top"><span class="card-label">Energy Monitoring</span>${pill(curr.current_valid ? "Measured" : "Not Configured", curr.current_valid ? "blue" : "slate")}</div>
-                <div class="card-val">${pVal}</div>
-                <div class="card-sub">${energy.latest.current_a != null ? energy.latest.current_a.toFixed(3) + " A" : "—"} @ ${energy.nominal_voltage_v}V · ${energy.latest.cumulative_kwh.toFixed(4)} kWh</div></div>
-              <div class="card"><div class="card-top"><span class="card-label">Comfort Score (Indicative)</span>${pill(comfort.status, comfort.status === "OPTIMAL" ? "green" : "blue")}</div>
-                <div class="card-val">${comfort.overall_score != null ? comfort.overall_score.toFixed(1) + " / 100" : "—"}</div>
-                <div class="card-sub">Temp, Humidity &amp; Light index</div></div>
-              <div class="card"><div class="card-top"><span class="card-label">AI Anomaly Detection</span>${pill(anom.model_ready ? (anom.anomalies.length ? "Anomaly" : "Normal") : "Warmup", anom.anomalies.length ? "red" : "green")}</div>
-                <div class="card-val">${anom.model_ready ? anom.anomalies.length + " Flagged" : anom.valid_samples + "/" + anom.min_samples_required}</div>
-                <div class="card-sub">Isolation Forest (${anom.valid_samples} samples)</div></div>
-            </div>`;
-        }
-
         root.innerHTML = `
-          <h2 class="page-title">Smart Classroom Dashboard</h2>
-          <p class="page-sub">Simple live overview of student presence, classroom comfort, energy, and teacher alerts (${classroomCode})</p>
-          <div class="section-title">Student Presence &amp; Teacher Alerts</div>
-          <div class="grid-3">
-            <div class="card"><div class="card-top"><span class="card-label">Classroom Presence</span>${pill(occ.presence_label || occ.current_status, occ.current_status === "ACTIVE" ? "green" : "amber")}</div>
-              <div class="card-val">${presVal}</div>
-              <div class="card-sub">Today Active: ${occ.today_active_minutes ?? 0}m · Free: ${occ.today_free_minutes ?? 0}m</div></div>
-            <div class="card"><div class="card-top"><span class="card-label">Last Motion / Camera</span>${pill("Presence", "blue")}</div>
-              <div class="card-val" style="font-size:1.1rem;">${fmtTs(occ.last_motion_at)}</div>
-              <div class="card-sub">Use Occupancy &amp; Live Camera to train &amp; detect</div></div>
-            <div class="card"><div class="card-top"><span class="card-label">Teacher SMS / WhatsApp</span>${pill(cfgN.provider_ready ? "Ready" : "Setup Needed", cfgN.provider_ready ? "green" : "amber")}</div>
-              <div class="card-val" style="font-size:1.1rem;">${cfgN.teacher_phone_masked}</div>
-              <div class="card-sub">${cfgN.notify_channel} · ${(notif.logs || [])[0] ? `Last: ${notif.logs[0].event_type} (${notif.logs[0].delivery_status})` : "No messages yet"}</div></div>
+          <h2 class="page-title">Live Classroom Dashboard</h2>
+          <p class="page-sub">Focused view of active classroom sensors, presence, and electrical load (${classroomCode})</p>
+
+          <div class="grid-4">
+            <div class="card">
+              <div class="card-top"><span class="card-label">Student Presence</span><span id="dPresPill"></span></div>
+              <div class="card-val" id="dPresVal">—</div>
+              <div class="card-sub" id="dPresSub">—</div>
+            </div>
+            <div class="card">
+              <div class="card-top"><span class="card-label">Temperature</span><span id="dTempPill"></span></div>
+              <div class="card-val" id="dTempVal">—</div>
+              <div class="card-sub" id="dTempSub">—</div>
+            </div>
+            <div class="card">
+              <div class="card-top"><span class="card-label">Humidity</span><span id="dHumPill"></span></div>
+              <div class="card-val" id="dHumVal">—</div>
+              <div class="card-sub" id="dHumSub">—</div>
+            </div>
+            <div class="card">
+              <div class="card-top"><span class="card-label">Electrical Power</span><span id="dPowPill"></span></div>
+              <div class="card-val" id="dPowVal">—</div>
+              <div class="card-sub" id="dPowSub">—</div>
+            </div>
           </div>
-          ${envHtml}
-          ${engComfortHtml}
-          <div class="section-title">Smart Recommendations</div>
-          ${(recs.recommendations || []).length
-            ? recs.recommendations.map(r => `<div class="card"><div class="card-top"><b>${r.title}</b>${pill(r.priority, r.priority === "HIGH" ? "red" : "amber")}</div><div class="card-sub">${r.description}<br/><b>Condition:</b> <span class="mono">${r.evidence_summary}</span></div></div>`).join("")
-            : `<div class="card">All classroom parameters are within normal limits.</div>`}
+
+          <div class="grid-3">
+            <div class="card">
+              <div class="card-top"><span class="card-label" id="dExtraLabel">Digital / Mapped Sensor</span><span id="dExtraPill"></span></div>
+              <div class="card-val" id="dExtraVal">—</div>
+              <div class="card-sub" id="dExtraSub">—</div>
+            </div>
+            <div class="card">
+              <div class="card-top"><span class="card-label">Comfort &amp; AI Status</span><span id="dComfortPill"></span></div>
+              <div class="card-val" id="dComfortVal">—</div>
+              <div class="card-sub" id="dComfortSub">—</div>
+            </div>
+            <div class="card">
+              <div class="card-top"><span class="card-label">Teacher Alerts</span><span id="dNotifPill"></span></div>
+              <div class="card-val" style="font-size:1.15rem;" id="dNotifVal">—</div>
+              <div class="card-sub" id="dNotifSub">—</div>
+            </div>
+          </div>
+
+          <div id="dAlertsWrap"></div>
+
+          <div class="section-title">Recent Live Readings</div>
+          <div class="card">
+            <table>
+              <thead><tr><th>Time</th><th>Temp</th><th>Humidity</th><th>Presence</th><th>Current</th><th>Power</th><th>Comfort</th></tr></thead>
+              <tbody id="dReadingsBody"><tr><td colspan="7">Waiting for readings...</td></tr></tbody>
+            </table>
+          </div>
         `;
       }
 
-      else if (activePage === "live") {
-        const res = await apiGet(`/api/v1/readings?classroom_code=${classroomCode}&mode=${activeMode}&limit=30`);
-        const rows = (res.readings || []).slice().reverse();
-        root.innerHTML = `<h2 class="page-title">Live Environmental Monitoring</h2><p class="page-sub">Recent sensor readings table (graph-free easy view)</p>
-          <div class="card"><table><thead><tr><th>Time</th><th>Temp (°C)</th><th>Humidity (%)</th><th>Light</th><th>Sound</th><th>Presence</th><th>Power (W)</th></tr></thead>
-            <tbody>${rows.map(r => `<tr><td class="mono">${fmtTs(r.recorded_at)}</td><td>${r.temperature_c ?? "—"}</td><td>${r.humidity_pct ?? "—"}</td><td>${r.estimated_lux ?? r.ldr_raw ?? "—"}</td><td>${r.estimated_db ?? r.sound_raw ?? "—"}</td><td>${r.occupancy_status}</td><td>${r.power_w ?? "—"}</td></tr>`).join("") || "<tr><td colspan='7'>No readings yet.</td></tr>"}</tbody></table></div>`;
-      }
-
-      else if (activePage === "occupancy") {
-        const [occ, notif, camStat] = await Promise.all([
-          apiGet(`/api/v1/occupancy?classroom_code=${classroomCode}&mode=${activeMode}`),
-          apiGet(`/api/v1/notifications?classroom_code=${classroomCode}&mode=${activeMode}&limit=15`),
-          apiGet(`/api/v1/camera/status?classroom_code=${classroomCode}`)
-        ]);
-        const presVal = occ.current_status === "ACTIVE" ? "PRESENT" : (occ.current_status === "INACTIVE" ? "CLASSROOM FREE" : "UNKNOWN");
-        const cfgN = notif.config;
-        root.innerHTML = `<h2 class="page-title">Student Presence, Live Camera &amp; Teacher Alerts</h2><p class="page-sub">Train the live camera to detect students and automatically send SMS / WhatsApp text messages to the teacher</p>
-          <div class="grid-4">
-            <div class="card"><div class="card-label">Student Presence</div><div class="card-val">${presVal}</div><div class="card-sub">${pill(occ.presence_label || occ.current_status, occ.current_status === "ACTIVE" ? "green" : "amber")}</div></div>
-            <div class="card"><div class="card-label">Today Active / Free</div><div class="card-val">${occ.today_active_minutes ?? 0}m / ${occ.today_free_minutes ?? 0}m</div></div>
-            <div class="card"><div class="card-label">Last Movement</div><div class="card-val" style="font-size:1.05rem;">${fmtTs(occ.last_motion_at)}</div></div>
-            <div class="card"><div class="card-label">Teacher SMS / WhatsApp</div><div class="card-val" style="font-size:1.05rem;">${cfgN.teacher_phone_masked}</div><div class="card-sub">${cfgN.notify_channel} · ${cfgN.provider_ready ? pill("Ready", "green") : pill("Setup Needed", "amber")}</div></div>
+      else if (activePage === "presence") {
+        root.innerHTML = `
+          <h2 class="page-title">Presence, Live Camera &amp; Teacher Alerts</h2>
+          <p class="page-sub">Detect students with camera or sensor and automatically notify the teacher</p>
+          <div class="grid-3" style="margin-bottom:14px;">
+            <div class="card"><div class="card-top"><span class="card-label">Student Presence</span><span id="pOccPill"></span></div><div class="card-val" id="pOccVal">—</div><div class="card-sub" id="pOccSub">—</div></div>
+            <div class="card"><div class="card-top"><span class="card-label">Today Active / Free</span></div><div class="card-val" id="pMinVal">—</div><div class="card-sub" id="pMinSub">—</div></div>
+            <div class="card"><div class="card-top"><span class="card-label">Teacher SMS / WhatsApp</span><span id="pNotifPill"></span></div><div class="card-val" style="font-size:1.1rem;" id="pNotifVal">—</div><div class="card-sub" id="pNotifSub">—</div></div>
           </div>
 
-          <div class="section-title">Live Camera — Train &amp; Auto-Text Teacher When Students Are Present</div>
-          <div class="card" style="margin-bottom:14px;">
+          <div class="card">
             <div class="grid-2">
               <div class="video-box">
                 <video id="camVideo" autoplay playsinline muted></video>
                 <canvas id="camOverlay"></canvas>
               </div>
               <div>
-                <div class="card" style="background:#F7F8FA;margin-bottom:10px;">
-                  <div id="presencePill">${pill("CAMERA OFF", "slate")}</div>
-                  <div id="camStatusText" class="card-sub">Click <b>Start Live Camera</b> to begin.</div>
-                  <div id="camTrainText" class="card-sub">Samples — Empty: <b>${camStat.empty_samples}</b> · Present: <b>${camStat.present_samples}</b> · ${camStat.trained ? `<b>Trained</b> (${Math.round((camStat.train_accuracy||1)*100)}%)` : "Not trained yet"}</div>
+                <div class="card" style="background:#F8FAFC;margin-bottom:10px;">
+                  <div id="presencePill">${pill(camStream ? "CAMERA LIVE" : "CAMERA OFF", camStream ? "green" : "slate")}</div>
+                  <div id="camStatusText" class="card-sub">${camStream ? "Live camera ready!" : "Click <b>Start Live Camera</b> to begin."}</div>
+                  <div id="camTrainText" class="card-sub">Loading training status...</div>
                 </div>
                 <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
                   <button class="btn btn-primary" onclick="startCamera()">Start Live Camera</button>
-                  <button class="btn btn-green" id="camAutoBtn" onclick="toggleCamAuto()">Auto-Monitor + Text Teacher: OFF</button>
+                  <button class="btn btn-green" id="camAutoBtn" onclick="toggleCamAuto()">Auto-Monitor: ${camAutoOn ? "ON" : "OFF"}</button>
                   <button class="btn" onclick="detectCamNow()">Check Now &amp; Text Teacher</button>
                 </div>
                 <div class="card-label" style="margin-bottom:6px;">Train Custom Classroom Model</div>
                 <div style="display:flex;flex-wrap:wrap;gap:8px;">
-                  <button class="btn" onclick="saveCamSample('EMPTY')">1. Save Empty Room</button>
-                  <button class="btn btn-amber" onclick="saveCamSample('STUDENTS_PRESENT')">2. Save Students Present</button>
-                  <button class="btn btn-primary" onclick="trainCamModel()">3. Train Camera AI</button>
+                  <button class="btn" onclick="saveCamSample('EMPTY')">1. Save Empty</button>
+                  <button class="btn btn-amber" onclick="saveCamSample('STUDENTS_PRESENT')">2. Save Present</button>
+                  <button class="btn btn-primary" onclick="trainCamModel()">3. Train AI</button>
                 </div>
               </div>
             </div>
           </div>
 
-          <div style="margin-bottom:12px;">
+          <div style="display:flex;align-items:center;gap:10px;margin:10px 0;">
             <button class="btn btn-primary" onclick="sendTestTeacherMsg()">Send Test 'Classroom Free' Text</button>
-            <span id="testMsgResult" style="margin-left:10px;font-size:0.84rem;color:var(--muted);"></span>
+            <span id="testMsgResult" class="card-sub" style="margin:0;"></span>
           </div>
+
           <div class="section-title">Teacher Notification Log</div>
-          <div class="card" style="margin-bottom:14px;"><table><thead><tr><th>Time</th><th>Event</th><th>Channel</th><th>Recipient</th><th>Status</th><th>Message</th></tr></thead>
-            <tbody>${(notif.logs || []).map(l => `<tr><td class="mono">${fmtTs(l.created_at)}</td><td>${l.event_type}</td><td>${l.channel}</td><td class="mono">${l.recipient_masked}</td><td>${l.delivery_status}</td><td>${l.message_body}</td></tr>`).join("") || "<tr><td colspan='6'>No teacher notifications yet.</td></tr>"}</tbody></table></div>
-          <div class="section-title">Presence History</div>
-          <div class="card"><table><thead><tr><th>Status</th><th>Started</th><th>Ended</th><th>Source</th></tr></thead>
-            <tbody>${(occ.history || []).map(h => `<tr><td>${h.status}</td><td class="mono">${fmtTs(h.started_at)}</td><td class="mono">${fmtTs(h.ended_at)}</td><td>${h.trigger_source}</td></tr>`).join("")}</tbody></table></div>`;
-      }
-
-      else if (activePage === "energy") {
-        const [energy, wasteRes] = await Promise.all([
-          apiGet(`/api/v1/energy?classroom_code=${classroomCode}&mode=${activeMode}&limit=40`),
-          apiGet(`/api/v1/energy/waste?classroom_code=${classroomCode}&mode=${activeMode}`)
-        ]);
-        const w = wasteRes.classroom;
-        const es = (energy.series || []).slice().reverse();
-        root.innerHTML = `<h2 class="page-title">Energy Monitoring</h2><p class="page-sub">Current, voltage, power, and energy consumption</p>
-          <div class="grid-4">
-            <div class="card"><div class="card-label">Current (A)</div><div class="card-val">${energy.latest.current_a != null ? energy.latest.current_a.toFixed(3) + " A" : "NOT CONFIGURED"}</div></div>
-            <div class="card"><div class="card-label">Configured Voltage</div><div class="card-val">${energy.nominal_voltage_v} V (${energy.supply_type})</div></div>
-            <div class="card"><div class="card-label">Power (W)</div><div class="card-val">${energy.latest.power_w != null ? energy.latest.power_w.toFixed(2) + " W" : "—"}</div></div>
-            <div class="card"><div class="card-label">Energy Consumed</div><div class="card-val">${energy.latest.cumulative_kwh.toFixed(5)} kWh</div><div class="card-sub">Idle waste: ${w.wasted_kwh.toFixed(5)} kWh</div></div>
+          <div class="card">
+            <table><thead><tr><th>Time</th><th>Event</th><th>Channel</th><th>Recipient</th><th>Status</th><th>Message</th></tr></thead>
+            <tbody id="pNotifBody"><tr><td colspan="6">No notifications yet.</td></tr></tbody></table>
           </div>
-          <div class="card"><table><thead><tr><th>Time</th><th>Current (A)</th><th>Power (W)</th><th>Occupied</th><th>AI Status</th></tr></thead>
-            <tbody>${es.map(r => `<tr><td class="mono">${fmtTs(r.recorded_at)}</td><td>${r.current_a ?? "—"}</td><td>${r.power_w ?? "—"}</td><td>${r.is_occupied ? "Yes" : "No"}</td><td>${r.ai_status}</td></tr>`).join("") || "<tr><td colspan='5'>No energy data yet.</td></tr>"}</tbody></table></div>`;
-      }
-
-      else if (activePage === "comfort") {
-        const c = await apiGet(`/api/v1/comfort?classroom_code=${classroomCode}&mode=${activeMode}`);
-        root.innerHTML = `<h2 class="page-title">Comfort Analysis</h2><p class="page-sub">${c.disclaimer}</p>
-          <div class="grid-4">
-            <div class="card"><div class="card-label">Overall Score</div><div class="card-val">${c.overall_score != null ? c.overall_score + " / 100" : "—"}</div><div class="card-sub">${pill(c.status, "blue")}</div></div>
-            <div class="card"><div class="card-label">Temperature (45%)</div><div class="card-val">${c.temp_score ?? "—"}</div></div>
-            <div class="card"><div class="card-label">Humidity (30%)</div><div class="card-val">${c.humidity_score ?? "—"}</div></div>
-            <div class="card"><div class="card-label">Light (25%)</div><div class="card-val">${c.light_score ?? "—"}</div></div>
-          </div>
-          <div class="card"><div class="card-label" style="margin-bottom:8px;">Suggestions</div><ul>${(c.suggestions || []).map(s => `<li>${s}</li>`).join("")}</ul></div>`;
-      }
-
-      else if (activePage === "ai") {
-        const anom = await apiGet(`/api/v1/anomalies?classroom_code=${classroomCode}&mode=${activeMode}`);
-        root.innerHTML = `<h2 class="page-title">AI Anomaly Detection</h2><p class="page-sub">Scikit-learn Isolation Forest analysis of historical energy consumption</p>
-          <div class="grid-4">
-            <div class="card"><div class="card-label">Model Status</div><div class="card-val">${anom.model_ready ? "Active" : "Warmup"}</div><div class="card-sub">${anom.valid_samples}/${anom.min_samples_required} samples</div></div>
-            <div class="card"><div class="card-label">Anomalies Detected</div><div class="card-val">${anom.anomalies.length}</div></div>
-          </div>
-          <div style="margin-bottom:12px;"><button class="btn btn-primary" onclick="retrainAI()">Re-run Isolation Forest</button></div>
-          <div class="card"><table><thead><tr><th>Timestamp</th><th>Power (W)</th><th>Current (A)</th><th>Reason</th></tr></thead>
-            <tbody>${(anom.anomalies || []).map(a => `<tr><td class="mono">${fmtTs(a.recorded_at)}</td><td>${a.power_w}</td><td>${a.current_a}</td><td>${a.reason}</td></tr>`).join("") || "<tr><td colspan='4'>No anomalies flagged.</td></tr>"}</tbody></table></div>`;
-      }
-
-      else if (activePage === "recommendations") {
-        const [recs, alerts] = await Promise.all([
-          apiGet(`/api/v1/recommendations?classroom_code=${classroomCode}&mode=${activeMode}`),
-          apiGet(`/api/v1/alerts?mode=${activeMode}&include_resolved=false`)
-        ]);
-        root.innerHTML = `<h2 class="page-title">Smart Recommendations &amp; Alerts</h2><p class="page-sub">Triggered strictly from real sensor and AI rules</p>
-          <div class="section-title">Recommendations</div>
-          ${(recs.recommendations || []).map(r => `<div class="card" style="margin-bottom:10px;"><div class="card-top"><b>${r.title}</b>${pill(r.priority, r.priority === "HIGH" ? "red" : "amber")}</div><div class="card-sub">${r.description}<br/><b>Condition:</b> <span class="mono">${r.evidence_summary}</span></div></div>`).join("") || `<div class="card">No active recommendations.</div>`}
-          <div class="section-title">Open Alerts</div>
-          ${(alerts.alerts || []).map(a => `<div class="card" style="margin-bottom:10px;"><div class="card-top"><b>${a.title}</b>${pill(a.severity, a.severity === "CRITICAL" ? "red" : "amber")}</div><div class="card-sub">${a.description}<br/><b>Action:</b> ${a.suggested_action}</div></div>`).join("") || `<div class="card">No unresolved alerts.</div>`}`;
+        `;
+        if (camStream) {
+          const v = document.getElementById("camVideo");
+          if (v) v.srcObject = camStream;
+        }
       }
 
       else if (activePage === "hardware") {
-        const [scan, devs, health] = await Promise.all([
-          apiGet(`/api/v1/hardware/scan?classroom_code=${classroomCode}`),
-          apiGet("/api/v1/devices?mode=LIVE"),
-          apiGet("/api/v1/health")
-        ]);
-        const d = (devs.devices || [])[0];
-        const usbTxt = (scan.usb_ports || []).length
-          ? scan.usb_ports.map(u => `${u.port} (${u.description})`).join(", ")
-          : (scan.usb_scan_supported ? "No host USB COM ports detected" : "Use Browser USB Connect below (Cloud/Vercel)");
+        root.innerHTML = `
+          <h2 class="page-title">Hardware &amp; USB Live Configuration</h2>
+          <p class="page-sub">Connect ESP32 over USB or Wi-Fi and configure only your active sensors</p>
 
-        root.innerHTML = `<h2 class="page-title">Live Hardware Connection &amp; Component Scanner</h2><p class="page-sub">Scan detected components, connect ESP32 via USB/Wi-Fi, and map connected sensors</p>
-          <div style="margin-bottom:12px;display:flex;gap:8px;align-items:center;">
-            <button class="btn btn-primary" onclick="renderPage()">Scan Live Hardware</button>
-            <span class="card-sub" style="margin:0;">${usbTxt}</span>
+          <div class="grid-4">
+            <div class="card"><div class="card-top"><span class="card-label">Microcontroller</span><span id="hwConnPill"></span></div><div class="card-val" style="font-size:1.15rem;" id="hwDevId">—</div><div class="card-sub" id="hwConnSub">—</div></div>
+            <div class="card"><div class="card-top"><span class="card-label">Transport</span><span id="hwTransPill"></span></div><div class="card-val" style="font-size:1.15rem;" id="hwTransVal">—</div><div class="card-sub" id="hwTransSub">—</div></div>
+            <div class="card"><div class="card-top"><span class="card-label">Last Packet</span></div><div class="card-val" style="font-size:1.15rem;" id="hwAgoVal">—</div><div class="card-sub" id="hwTsSub">—</div></div>
+            <div class="card"><div class="card-top"><span class="card-label">Host USB Ports</span></div><div class="card-val" style="font-size:1.15rem;" id="hwPortsVal">—</div><div class="card-sub">Use Browser USB or usb_bridge.py</div></div>
           </div>
-          <div class="card" style="margin-bottom:14px;">
-            <div class="card-label" style="margin-bottom:8px;">Direct Browser USB Connect (Web Serial API — Chrome / Edge)</div>
-            <div id="browserCamList" class="card-sub" style="margin-bottom:8px;">Scanning cameras...</div>
-            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
-              <input id="usbApiKey" type="password" placeholder="Enter ESP32 X-API-Key" style="padding:7px;border:1px solid var(--border);border-radius:6px;width:220px;"/>
-              <button class="btn btn-primary" onclick="connectBrowserUsb()">Connect USB Device</button>
-              <span id="browserUsbState" class="card-sub" style="margin:0;">Not connected</span>
+
+          <div class="card">
+            <div class="card-top" style="margin-bottom:8px;">
+              <div>
+                <div class="card-label">Direct Browser USB Serial (Chrome / Edge — Zero Setup)</div>
+                <div class="card-sub" id="browserCamList" style="margin-top:2px;">Scanning cameras...</div>
+              </div>
+              <span id="browserUsbState">${pill(usbStreaming ? `USB LIVE (${usbPacketCount} pkts)` : "Disconnected", usbStreaming ? "green" : "slate")}</span>
             </div>
-            <pre id="browserUsbLog" style="background:#F7F8FA;border:1px solid var(--border);border-radius:8px;padding:8px;font-size:12px;max-height:90px;overflow:auto;margin:0;">Plug in ESP32 via USB and click Connect USB Device.</pre>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px;">
+              <input id="usbApiKey" type="password" value="change-this-to-a-strong-device-key" placeholder="ESP32 X-API-Key" style="width:240px;margin-top:0;"/>
+              <button class="btn btn-primary" id="usbConnBtn" onclick="connectBrowserUsb()" style="${usbStreaming ? "display:none;" : ""}">Connect USB Device</button>
+              <button class="btn btn-red" id="usbDiscBtn" onclick="disconnectBrowserUsb()" style="${usbStreaming ? "" : "display:none;"}">Disconnect USB</button>
+            </div>
+            <pre id="browserUsbLog" class="log-box">${usbLastLine}</pre>
+          </div>
+
+          <div class="card">
+            <div class="card-top" style="margin-bottom:10px;">
+              <span class="card-label">Sensor &amp; GPIO Pin Mapping</span>
+              <button class="btn btn-primary" onclick="bindComponentsNow()">Save Hardware Config</button>
+            </div>
+            <div class="grid-3">
+              <div><label class="card-label">ESP32 Device ID</label><input id="bindDevId" value="ESP32_CLASSROOM_01" /></div>
+              <div><label class="card-label">Temp &amp; Humidity Sensor</label><select id="bindDht">
+                <option value="DHT11">DHT11</option><option value="DHT22">DHT22</option><option value="NOT_CONNECTED">NOT_CONNECTED</option>
+              </select></div>
+              <div><label class="card-label">LM393 / Digital Sensor Role</label><select id="bindRole">
+                <option value="PIR">PIR (Motion / Presence)</option><option value="SOUND">SOUND (Acoustic)</option><option value="LDR">LDR (Light)</option><option value="NOT_CONNECTED">NOT_CONNECTED</option>
+              </select></div>
+              <div><label class="card-label">Current Sensor Model</label><select id="bindCurr">
+                <option value="ACS712_5A">ACS712_5A (±5A)</option><option value="ACS712_20A">ACS712_20A (±20A)</option><option value="ACS712_30A">ACS712_30A (±30A)</option><option value="SCT013_30A">SCT013_30A (CT)</option><option value="INA219_DC">INA219_DC (I2C)</option><option value="UNCONFIGURED">UNCONFIGURED</option>
+              </select></div>
+              <div><label class="card-label">DHT GPIO Pin</label><input id="pinDht" type="number" min="1" max="39" value="4" /></div>
+              <div><label class="card-label">LM393 / Current GPIO</label>
+                <div style="display:flex;gap:6px;">
+                  <input id="pinDig" type="number" min="1" max="39" value="27" title="LM393 GPIO" />
+                  <input id="pinCur" type="number" min="32" max="39" value="34" title="Current ADC1 GPIO" />
+                </div>
+              </div>
+            </div>
+            <div id="hwSaveToast" class="toast"></div>
           </div>
 
           <div class="section-title">Detected Components</div>
-          <div class="card" style="margin-bottom:14px;"><table><thead><tr><th>Component</th><th>Detected</th><th>Status</th><th>Connection</th><th>Model</th></tr></thead>
-            <tbody>${(scan.components || []).map(c => `<tr><td><b>${c.component}</b></td><td>${c.detected ? pill("DETECTED", "green") : pill("NOT DETECTED", "slate")}</td><td>${c.status}</td><td class="mono">${c.connection}</td><td>${c.configured_model}</td></tr>`).join("")}</tbody></table></div>
-
-          <div class="card" style="margin-bottom:14px;">
-            <div class="card-label" style="margin-bottom:10px;">Connect / Map Any Component</div>
-            <div class="grid-3">
-              <div><label class="card-label">ESP32 Device ID</label><br/><input id="bindDevId" value="${scan.device_id}" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:6px;"/></div>
-              <div><label class="card-label">DHT Sensor</label><br/><select id="bindDht" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:6px;">
-                ${["DHT11","DHT22","NOT_CONNECTED"].map(o => `<option value="${o}" ${scan.dht_model===o?"selected":""}>${o}</option>`).join("")}
-              </select></div>
-              <div><label class="card-label">LM393 / Digital Pin Role</label><br/><select id="bindRole" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:6px;">
-                ${["PIR","SOUND","LDR","NOT_CONNECTED"].map(o => `<option value="${o}" ${scan.lm393_role===o?"selected":""}>${o}</option>`).join("")}
-              </select></div>
-              <div><label class="card-label">Current Sensor</label><br/><select id="bindCurr" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:6px;">
-                ${["ACS712_5A","ACS712_20A","ACS712_30A","SCT013_30A","INA219_DC","UNCONFIGURED"].map(o => `<option value="${o}" ${scan.current_sensor_model===o?"selected":""}>${o}</option>`).join("")}
-              </select></div>
-            </div>
-            <button class="btn btn-primary" onclick="bindComponentsNow()">Connect &amp; Save Component Mapping</button>
+          <div class="card">
+            <table><thead><tr><th>Component</th><th>Detected</th><th>Status</th><th>Connection</th><th>Model</th></tr></thead>
+            <tbody id="hwCompBody"></tbody></table>
           </div>
-
-          <div class="grid-4">
-            <div class="card"><div class="card-label">ESP32 Status</div><div class="card-val">${d ? d.connection_status : "NEVER_CONNECTED"}</div><div class="card-sub">${d ? d.device_id : "NOT CONFIGURED"}</div></div>
-            <div class="card"><div class="card-label">Wi-Fi</div><div class="card-val">${d && d.wifi_ssid ? d.wifi_ssid : "NOT CONNECTED"}</div><div class="card-sub">RSSI: ${d && d.wifi_rssi != null ? d.wifi_rssi + " dBm" : "—"}</div></div>
-            <div class="card"><div class="card-label">Backend &amp; DB</div><div class="card-val">${health.status.toUpperCase()}</div><div class="card-sub">${health.database}</div></div>
-            <div class="card"><div class="card-label">Last Transmission</div><div class="card-val" style="font-size:1rem;">${d ? fmtTs(d.last_telemetry_at) : "—"}</div></div>
-          </div>`;
+        `;
         scanBrowserCameras();
+        if (lastSnap && lastSnap.hardware_scan) hydrateHardwareForm(lastSnap.hardware_scan);
       }
 
       else if (activePage === "settings") {
-        const notif = await apiGet(`/api/v1/notifications?classroom_code=${classroomCode}&mode=${activeMode}`);
-        const cfgN = notif.config;
-        root.innerHTML = `<h2 class="page-title">System Settings</h2><p class="page-sub">Operating mode, teacher SMS/WhatsApp notifications, and DEMO scenarios</p>
-          <div class="card" style="margin-bottom:14px;">
-            <div class="card-label" style="margin-bottom:10px;">Operating Mode</div>
-            <button class="btn ${activeMode === "LIVE" ? "btn-primary" : ""}" onclick="setMode('LIVE')">LIVE Mode (Real Hardware &amp; Camera)</button>
-            <button class="btn ${activeMode === "DEMO" ? "btn-primary" : ""}" onclick="setMode('DEMO')" style="margin-left:8px;">DEMO Mode (Simulation)</button>
-          </div>
-          <div class="card" style="margin-bottom:14px;">
-            <div class="card-label" style="margin-bottom:10px;">Teacher SMS / WhatsApp Alerts</div>
-            <div class="grid-2" style="margin-bottom:10px;">
-              <div><label class="card-label">Teacher Name</label><br/><input id="tName" value="${cfgN.teacher_name}" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:6px;"/></div>
-              <div><label class="card-label">Teacher Phone (+91...)</label><br/><input id="tPhone" placeholder="${cfgN.teacher_phone_masked}" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:6px;"/></div>
-              <div><label class="card-label">Channel</label><br/><select id="tChan" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:6px;">
-                ${["WHATSAPP_TWILIO","SMS_TWILIO","WHATSAPP_CALLMEBOT","WEBHOOK","DISABLED"].map(c => `<option value="${c}" ${cfgN.notify_channel===c?"selected":""}>${c}</option>`).join("")}
-              </select></div>
-              <div style="display:flex;flex-direction:column;gap:4px;font-size:0.84rem;justify-content:center;">
-                <label><input type="checkbox" id="tOnFree" ${cfgN.notify_on_free?"checked":""}/> Text teacher when Classroom is FREE</label>
-                <label><input type="checkbox" id="tOnPres" ${cfgN.notify_on_presence?"checked":""}/> Text teacher when Students Present</label>
-                <label><input type="checkbox" id="tOnWaste" ${cfgN.notify_on_idle_waste?"checked":""}/> Text teacher if Empty + Power ON</label>
+        root.innerHTML = `
+          <h2 class="page-title">System Settings</h2>
+          <p class="page-sub">Operating mode, electrical/comfort thresholds, and teacher alerts</p>
+
+          <div class="card">
+            <div class="card-top" style="margin-bottom:10px;">
+              <span class="card-label">Operating Mode</span>
+              <span id="setModePill"></span>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+              <button class="btn" id="btnModeLive" onclick="setMode('LIVE')">LIVE Mode (Real Microcontroller)</button>
+              <button class="btn" id="btnModeDemo" onclick="setMode('DEMO')">DEMO Mode (Simulation)</button>
+            </div>
+            <div id="demoControlsWrap" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);display:none;">
+              <div class="card-label" style="margin-bottom:8px;">DEMO Simulation Scenarios</div>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                <button class="btn" onclick="seedDemo()">Seed 48 Baseline</button>
+                <button class="btn" onclick="triggerDemo('normal_occupied')">Normal Class</button>
+                <button class="btn" onclick="triggerDemo('empty_waste')">Idle Power Waste</button>
+                <button class="btn" onclick="triggerDemo('energy_spike_anomaly')">AI Energy Spike</button>
+                <button class="btn" onclick="triggerDemo('hot_humid_noisy')">Hot / Humid</button>
+                <button class="btn btn-red" onclick="resetDemo()">Reset DEMO Data</button>
               </div>
             </div>
-            <button class="btn btn-primary" onclick="saveTeacherSettings()">Save Teacher Settings</button>
+            <div id="modeToast" class="toast"></div>
           </div>
-          ${activeMode === "DEMO" ? `<div class="card">
-            <div class="card-label" style="margin-bottom:10px;">DEMO Scenario Triggers</div>
-            <button class="btn" onclick="triggerDemo('normal_occupied')">Normal Class</button>
-            <button class="btn" onclick="triggerDemo('empty_waste')">Inactive + Power Waste</button>
-            <button class="btn" onclick="triggerDemo('energy_spike_anomaly')">AI Energy Spike</button>
-            <button class="btn" onclick="triggerDemo('hot_humid_noisy')">Hot / Humid / Loud</button>
-            <button class="btn" onclick="triggerDemo('sensor_disconnect')">Sensor Disconnect</button>
-          </div>` : ""}`;
+
+          <div class="card">
+            <div class="card-top" style="margin-bottom:10px;">
+              <span class="card-label">Classroom Electrical &amp; Comfort Config (${classroomCode})</span>
+              <button class="btn btn-primary" onclick="saveClassroomSettings()">Save Thresholds</button>
+            </div>
+            <div class="grid-4">
+              <div><label class="card-label">Nominal Voltage (V)</label><input id="cfgVolt" type="number" step="0.5" value="12" /></div>
+              <div><label class="card-label">Supply Type</label><select id="cfgSup"><option value="DC">DC</option><option value="AC">AC</option></select></div>
+              <div><label class="card-label">Standby Limit (W)</label><input id="cfgStandby" type="number" step="0.5" value="1.5" /></div>
+              <div><label class="card-label">Inactivity Timeout (s)</label><input id="cfgTimeout" type="number" step="15" value="300" /></div>
+              <div><label class="card-label">Min Temp (°C)</label><input id="cfgTmin" type="number" step="0.5" value="20" /></div>
+              <div><label class="card-label">Max Temp (°C)</label><input id="cfgTmax" type="number" step="0.5" value="26" /></div>
+              <div><label class="card-label">Min Humidity (%)</label><input id="cfgHmin" type="number" step="1" value="35" /></div>
+              <div><label class="card-label">Max Humidity (%)</label><input id="cfgHmax" type="number" step="1" value="65" /></div>
+            </div>
+            <div id="cfgToast" class="toast"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-top" style="margin-bottom:10px;">
+              <span class="card-label">Teacher SMS / WhatsApp Alerts</span>
+              <button class="btn btn-primary" onclick="saveTeacherSettings()">Save Teacher Alerts</button>
+            </div>
+            <div class="grid-3">
+              <div><label class="card-label">Teacher Name</label><input id="tName" value="Class Teacher" /></div>
+              <div><label class="card-label">Phone (+91...)</label><input id="tPhone" placeholder="Leave blank to keep current" /></div>
+              <div><label class="card-label">Channel</label><select id="tChan">
+                <option value="WHATSAPP_TWILIO">WHATSAPP_TWILIO</option><option value="SMS_TWILIO">SMS_TWILIO</option>
+                <option value="WHATSAPP_CALLMEBOT">WHATSAPP_CALLMEBOT</option><option value="WEBHOOK">WEBHOOK</option><option value="DISABLED">DISABLED</option>
+              </select></div>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:16px;margin-top:10px;font-size:0.84rem;">
+              <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="tOnFree" /> Text when Classroom FREE</label>
+              <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="tOnPres" /> Text when Students Present</label>
+              <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="tOnWaste" /> Text if Idle + Power ON</label>
+            </div>
+            <div id="notifToast" class="toast"></div>
+          </div>
+        `;
+        if (lastSnap) hydrateSettingsForms(lastSnap);
       }
     }
 
+    function hydrateHardwareForm(scan) {
+      if (!scan) return;
+      if (document.getElementById("bindDevId")) document.getElementById("bindDevId").value = scan.device_id || "ESP32_CLASSROOM_01";
+      if (document.getElementById("bindDht")) document.getElementById("bindDht").value = scan.dht_model || "DHT11";
+      if (document.getElementById("bindRole")) document.getElementById("bindRole").value = scan.lm393_role || "PIR";
+      if (document.getElementById("bindCurr")) document.getElementById("bindCurr").value = scan.current_sensor_model || "ACS712_5A";
+      const pins = scan.pin_config || {};
+      if (document.getElementById("pinDht")) document.getElementById("pinDht").value = pins.dht_gpio ?? pins.dht11_gpio ?? 4;
+      if (document.getElementById("pinDig")) document.getElementById("pinDig").value = pins.lm393_gpio ?? pins.pir_gpio ?? 27;
+      if (document.getElementById("pinCur")) document.getElementById("pinCur").value = pins.current_gpio ?? pins.acs712_gpio ?? 34;
+    }
+
+    function hydrateSettingsForms(snap) {
+      const cfg = snap.settings?.classroom;
+      if (cfg) {
+        document.getElementById("cfgVolt").value = cfg.nominal_voltage_v;
+        document.getElementById("cfgSup").value = cfg.supply_type;
+        document.getElementById("cfgStandby").value = cfg.standby_power_threshold_w;
+        document.getElementById("cfgTimeout").value = cfg.occupancy_timeout_sec;
+        document.getElementById("cfgTmin").value = cfg.comfort_temp_min;
+        document.getElementById("cfgTmax").value = cfg.comfort_temp_max;
+        document.getElementById("cfgHmin").value = cfg.comfort_humidity_min;
+        document.getElementById("cfgHmax").value = cfg.comfort_humidity_max;
+      }
+      const n = snap.notifications?.config;
+      if (n) {
+        document.getElementById("tName").value = n.teacher_name || "Class Teacher";
+        document.getElementById("tPhone").placeholder = `Current: ${n.teacher_phone_masked} (blank to keep)`;
+        document.getElementById("tChan").value = n.notify_channel || "WHATSAPP_TWILIO";
+        document.getElementById("tOnFree").checked = !!n.notify_on_free;
+        document.getElementById("tOnPres").checked = !!n.notify_on_presence;
+        document.getElementById("tOnWaste").checked = !!n.notify_on_idle_waste;
+      }
+    }
+
+    // =========================================================================
+    // Smooth In-Place DOM Patching (Never Replaces Page Shell)
+    // =========================================================================
+    function patchPage(snap) {
+      const mode = usbStreaming ? "LIVE" : (snap.active_mode === "LIVE" || snap.active_mode === "DEMO" ? snap.active_mode : activeMode);
+      activeMode = mode;
+      const summary = snap.summary || {};
+      const esp = usbStreaming ? "ONLINE" : (summary.esp32_connection_status || "NEVER_CONNECTED");
+      const lastSeenTs = usbStreaming && usbLastSeenAt ? usbLastSeenAt : summary.esp32_last_seen_at;
+      const lastSeen = fmtAgo(lastSeenTs);
+
+      // Update sidebar pills & top bar cleanly
+      let badgesHtml = pill(`${mode} MODE`, mode === "LIVE" ? "green" : "amber");
+      if (usbStreaming) badgesHtml += pill(`USB LIVE (${usbPacketCount})`, "blue");
+      setEl("sidebarBadges", badgesHtml, true);
+
+      const bar = document.getElementById("modeBar");
+      bar.className = "mode-bar " + (mode === "LIVE" ? "live" : "");
+      const barHtml = mode === "LIVE"
+        ? `<div><span class="live-dot"></span>${pill("LIVE MODE", "green")} <span style="margin-left:8px;font-weight:500;">Live ESP32 hardware &amp; camera stream</span></div>
+           <div style="color:var(--muted);">ESP32: ${pill(esp, esp === "ONLINE" ? "green" : (esp === "OFFLINE" ? "red" : "slate"))} <span class="mono" style="margin-left:8px;">Updated ${lastSeen}</span></div>`
+        : `<div>${pill("DEMO MODE", "amber")} <span style="margin-left:8px;font-weight:500;">Simulated telemetry for testing</span></div>
+           <div style="color:var(--muted);">Plug in ESP32 or switch to <b>LIVE</b> in Settings</div>`;
+      if (bar.innerHTML !== barHtml) bar.innerHTML = barHtml;
+
+      if (activePage === "dashboard") {
+        const occ = snap.occupancy || {};
+        const cfg = snap.settings?.classroom || {};
+        let rows = snap.readings || [];
+        if (usbStreaming && usbReadingsCache.length > rows.length) {
+          rows = usbReadingsCache;
+        }
+        const curr = rows.length ? rows[rows.length - 1] : null;
+        const energy = snap.energy || {};
+        const comfort = snap.comfort || {};
+        const anom = snap.anomalies || {};
+        const notif = snap.notifications || {};
+        const scan = snap.hardware_scan || {};
+
+        const occSt = occ.current_status || "UNKNOWN";
+        setEl("dPresPill", pill(occ.presence_label || occSt, occSt === "ACTIVE" ? "green" : (occSt === "INACTIVE" ? "amber" : "slate")), true);
+        setEl("dPresVal", occSt === "ACTIVE" ? "PRESENT" : (occSt === "INACTIVE" ? "FREE" : "WAITING"));
+        setEl("dPresSub", `Today Active: ${occ.today_active_minutes ?? 0} min · Free: ${occ.today_free_minutes ?? 0} min`);
+
+        if (!curr) {
+          setEl("dTempPill", pill("Waiting", "slate"), true); setEl("dTempVal", "—"); setEl("dTempSub", "Waiting for microcontroller packet");
+          setEl("dHumPill", pill("Waiting", "slate"), true); setEl("dHumVal", "—"); setEl("dHumSub", "Waiting for microcontroller packet");
+          setEl("dPowPill", pill("Waiting", "slate"), true); setEl("dPowVal", "—"); setEl("dPowSub", "Waiting for current reading");
+        } else {
+          const tOk = curr.dht_valid && curr.temperature_c != null;
+          const hOk = curr.dht_valid && curr.humidity_pct != null;
+          const tIn = tOk && curr.temperature_c >= cfg.comfort_temp_min && curr.temperature_c <= cfg.comfort_temp_max;
+          const hIn = hOk && curr.humidity_pct >= cfg.comfort_humidity_min && curr.humidity_pct <= cfg.comfort_humidity_max;
+
+          setEl("dTempPill", pill(tOk ? (tIn ? "Normal" : "Out of Range") : "Not Connected", tOk ? (tIn ? "green" : "amber") : "red"), true);
+          setEl("dTempVal", tOk ? `${curr.temperature_c.toFixed(1)} °C` : "NOT CONNECTED");
+          setEl("dTempSub", `Target: ${cfg.comfort_temp_min}–${cfg.comfort_temp_max} °C · ${fmtAgo(curr.recorded_at)}`);
+
+          setEl("dHumPill", pill(hOk ? (hIn ? "Normal" : "Out of Range") : "Not Connected", hOk ? (hIn ? "green" : "amber") : "red"), true);
+          setEl("dHumVal", hOk ? `${curr.humidity_pct.toFixed(1)} %` : "NOT CONNECTED");
+          setEl("dHumSub", `Target: ${cfg.comfort_humidity_min}–${cfg.comfort_humidity_max} % · ${fmtAgo(curr.recorded_at)}`);
+
+          const pOk = curr.current_valid && energy.latest?.power_w != null;
+          setEl("dPowPill", pill(pOk ? "Measured" : "Not Connected", pOk ? "blue" : "slate"), true);
+          setEl("dPowVal", pOk ? `${energy.latest.power_w.toFixed(2)} W` : "NO LOAD / OFF");
+          setEl("dPowSub", `${energy.latest?.current_a != null ? energy.latest.current_a.toFixed(3) + " A" : "—"} @ ${energy.nominal_voltage_v ?? 12}V · ${(energy.latest?.cumulative_kwh ?? 0).toFixed(4)} kWh`);
+        }
+
+        // Dynamic Mapped Digital Sensor Card (shows only what's configured!)
+        const role = scan.lm393_role || "PIR";
+        setEl("dExtraLabel", `Mapped Sensor (${role})`);
+        if (!curr) {
+          setEl("dExtraPill", pill("Waiting", "slate"), true);
+          setEl("dExtraVal", "—");
+          setEl("dExtraSub", "Configure role in Hardware & USB");
+        } else if (role === "SOUND") {
+          const sOk = curr.sound_valid;
+          const sVal = curr.estimated_db != null ? `${curr.estimated_db.toFixed(1)} dB` : (curr.sound_raw != null ? (curr.sound_raw > 2000 ? "TRIGGERED" : "QUIET") : "—");
+          setEl("dExtraPill", pill(sOk ? "Active" : "Idle", sOk ? "blue" : "slate"), true);
+          setEl("dExtraVal", sVal);
+          setEl("dExtraSub", `LM393 Sound (${curr.sound_mode})`);
+        } else if (role === "LDR") {
+          const lOk = curr.ldr_valid;
+          const lVal = curr.estimated_lux != null ? `${curr.estimated_lux.toFixed(0)} lux` : (curr.ldr_raw != null ? (curr.ldr_raw > 2000 ? "BRIGHT" : "DIM") : "—");
+          setEl("dExtraPill", pill(lOk ? "Active" : "Idle", lOk ? "blue" : "slate"), true);
+          setEl("dExtraVal", lVal);
+          setEl("dExtraSub", `LM393 Light (${curr.ldr_mode})`);
+        } else {
+          const trig = !!curr.motion_detected;
+          setEl("dExtraPill", pill(trig ? "Motion" : "Calm", trig ? "green" : "slate"), true);
+          setEl("dExtraVal", trig ? "TRIGGERED" : "NO MOTION");
+          setEl("dExtraSub", `GPIO 27 PIR / LM393 · Timeout ${cfg.occupancy_timeout_sec ?? 300}s`);
+        }
+
+        // Comfort + AI Combined
+        const cScore = comfort.overall_score;
+        setEl("dComfortPill", pill(comfort.status || "—", comfort.status === "OPTIMAL" ? "green" : "blue"), true);
+        setEl("dComfortVal", cScore != null ? `${cScore.toFixed(1)} / 100` : "—");
+        const aiTxt = anom.model_ready ? `${(anom.anomalies || []).length} anomalies` : `AI warmup (${anom.valid_samples ?? 0}/${anom.min_samples_required ?? 30})`;
+        setEl("dComfortSub", aiTxt);
+
+        // Teacher Notification
+        const nCfg = notif.config || {};
+        const latestN = (notif.logs || [])[0];
+        setEl("dNotifPill", pill(nCfg.provider_ready ? "Ready" : "Setup", nCfg.provider_ready ? "green" : "amber"), true);
+        setEl("dNotifVal", nCfg.teacher_phone_masked || "Not set");
+        setEl("dNotifSub", latestN ? `Last: ${latestN.event_type} (${latestN.delivery_status})` : (nCfg.notify_channel || "—"));
+
+        // Compact Recommendations / Alerts
+        const recs = snap.recommendations || [];
+        const alerts = (snap.alerts?.alerts || []);
+        let alertHtml = "";
+        if (recs.length || alerts.length) {
+          alertHtml = `<div class="section-title">Active Recommendations &amp; Alerts</div>` +
+            recs.slice(0, 3).map(r => `<div class="card"><div class="card-top"><b>${r.title}</b>${pill(r.priority, r.priority === "HIGH" ? "red" : "amber")}</div><div class="card-sub">${r.description} · <span class="mono">${r.evidence_summary}</span></div></div>`).join("") +
+            alerts.slice(0, 2).map(a => `<div class="card"><div class="card-top"><b>${a.title}</b>${pill(a.severity, a.severity === "CRITICAL" ? "red" : "amber")}</div><div class="card-sub">${a.description}</div></div>`).join("");
+        }
+        setEl("dAlertsWrap", alertHtml, true);
+
+        // Readings Table
+        const tbodyHtml = rows.slice().reverse().slice(0, 12).map(r => `
+          <tr>
+            <td class="mono">${fmtTs(r.recorded_at)}</td>
+            <td>${r.dht_valid && r.temperature_c != null ? r.temperature_c.toFixed(1) + " °C" : "—"}</td>
+            <td>${r.dht_valid && r.humidity_pct != null ? r.humidity_pct.toFixed(1) + " %" : "—"}</td>
+            <td>${pill(r.occupancy_status, r.occupancy_status === "ACTIVE" ? "green" : "amber")}</td>
+            <td>${r.current_valid && r.current_a != null ? r.current_a.toFixed(3) + " A" : "—"}</td>
+            <td>${r.current_valid && r.power_w != null ? r.power_w.toFixed(2) + " W" : "—"}</td>
+            <td>${r.comfort_score != null ? r.comfort_score.toFixed(1) : "—"}</td>
+          </tr>`).join("") || `<tr><td colspan="7">No readings yet in ${mode} mode.</td></tr>`;
+        setEl("dReadingsBody", tbodyHtml, true);
+      }
+
+      else if (activePage === "presence") {
+        const occ = snap.occupancy || {};
+        const notif = snap.notifications || {};
+        const cam = snap.camera_status || {};
+        const occSt = occ.current_status || "UNKNOWN";
+        setEl("pOccPill", pill(occ.presence_label || occSt, occSt === "ACTIVE" ? "green" : "amber"), true);
+        setEl("pOccVal", occSt === "ACTIVE" ? "PRESENT" : (occSt === "INACTIVE" ? "FREE" : "UNKNOWN"));
+        setEl("pOccSub", `Last motion: ${fmtAgo(occ.last_motion_at)}`);
+        setEl("pMinVal", `${occ.today_active_minutes ?? 0}m / ${occ.today_free_minutes ?? 0}m`);
+        setEl("pMinSub", `Timeout: ${occ.timeout_sec ?? 300}s`);
+        const cfgN = notif.config || {};
+        setEl("pNotifPill", pill(cfgN.provider_ready ? "Ready" : "Setup Needed", cfgN.provider_ready ? "green" : "amber"), true);
+        setEl("pNotifVal", cfgN.teacher_phone_masked || "—");
+        setEl("pNotifSub", `${cfgN.notify_channel || "—"}`);
+        setEl("camTrainText", `Samples — Empty: <b>${cam.empty_samples ?? 0}</b> · Present: <b>${cam.present_samples ?? 0}</b> · ${cam.trained ? `<b>Trained (${Math.round((cam.train_accuracy || 1) * 100)}%)</b>` : "Not trained yet"}`, true);
+        const nBody = (notif.logs || []).map(l => `<tr><td class="mono">${fmtTs(l.created_at)}</td><td>${l.event_type}</td><td>${l.channel}</td><td class="mono">${l.recipient_masked}</td><td>${l.delivery_status}</td><td>${l.message_body}</td></tr>`).join("") || `<tr><td colspan="6">No teacher notifications yet.</td></tr>`;
+        setEl("pNotifBody", nBody, true);
+      }
+
+      else if (activePage === "hardware") {
+        const d = snap.live_device;
+        const scan = snap.hardware_scan || {};
+        const conn = usbStreaming ? "ONLINE" : (d ? d.connection_status : "NEVER_CONNECTED");
+        setEl("hwConnPill", pill(conn, conn === "ONLINE" ? "green" : (conn === "OFFLINE" ? "red" : "slate")), true);
+        setEl("hwDevId", d ? d.device_id : "ESP32_CLASSROOM_01");
+        setEl("hwConnSub", d ? `Firmware ${d.firmware_version || "1.1.0"}` : "Awaiting connection");
+
+        const isUsb = usbStreaming || (d?.ip_address && String(d.ip_address).startsWith("USB"));
+        setEl("hwTransPill", pill(isUsb ? "USB Serial" : (d?.wifi_ssid ? "Wi-Fi" : "None"), conn === "ONLINE" ? "blue" : "slate"), true);
+        setEl("hwTransVal", usbStreaming ? "Browser Web Serial" : (d?.wifi_ssid || "Not connected"));
+        setEl("hwTransSub", d?.ip_address || "Plug in USB or configure Wi-Fi");
+
+        setEl("hwAgoVal", fmtAgo(d?.last_telemetry_at));
+        setEl("hwTsSub", fmtTs(d?.last_telemetry_at));
+
+        const ports = scan.usb_ports || [];
+        setEl("hwPortsVal", ports.length ? ports.map(u => u.port).join(", ") : (scan.usb_scan_supported ? "None on host" : "Browser USB"));
+
+        if (usbStreaming) {
+          setEl("browserUsbState", pill(`USB LIVE (${usbPacketCount} pkts)`, "green"), true);
+          const cb = document.getElementById("usbConnBtn"); const db = document.getElementById("usbDiscBtn");
+          if (cb) cb.style.display = "none";
+          if (db) db.style.display = "inline-block";
+        }
+        const compHtml = (scan.components || []).map(c => `<tr><td><b>${c.component}</b></td><td>${c.detected ? pill("DETECTED", "green") : pill("NOT DETECTED", "slate")}</td><td>${c.status}</td><td class="mono">${c.connection}</td><td>${c.configured_model}</td></tr>`).join("");
+        setEl("hwCompBody", compHtml, true);
+      }
+
+      else if (activePage === "settings") {
+        setEl("setModePill", pill(`${mode} MODE`, mode === "LIVE" ? "green" : "amber"), true);
+        const bLive = document.getElementById("btnModeLive");
+        const bDemo = document.getElementById("btnModeDemo");
+        if (bLive) bLive.className = "btn " + (mode === "LIVE" ? "btn-primary" : "");
+        if (bDemo) bDemo.className = "btn " + (mode === "DEMO" ? "btn-primary" : "");
+        const dw = document.getElementById("demoControlsWrap");
+        if (dw) dw.style.display = mode === "DEMO" ? "block" : "none";
+      }
+    }
+
+    // =========================================================================
+    // Persistent Browser Web Serial USB Streaming (Never Killed by Refresh!)
+    // =========================================================================
+    function updateUsbLog(line) {
+      usbLastLine = line;
+      const el = document.getElementById("browserUsbLog");
+      if (el) {
+        el.textContent = (el.textContent + "\n" + line).split("\n").slice(-18).join("\n");
+        el.scrollTop = el.scrollHeight;
+      }
+    }
+
+    async function connectBrowserUsb() {
+      if (!("serial" in navigator)) return alert("Web Serial requires Chrome or Edge over localhost or HTTPS.");
+      try {
+        usbPort = await navigator.serial.requestPort();
+        await usbPort.open({ baudRate: 115200 });
+        usbStreaming = true;
+        activeMode = "LIVE";
+        setEl("browserUsbState", pill("USB LIVE (0 pkts)", "green"), true);
+        const cb = document.getElementById("usbConnBtn"); const db = document.getElementById("usbDiscBtn");
+        if (cb) cb.style.display = "none";
+        if (db) db.style.display = "inline-block";
+        updateUsbLog("[USB] Connected at 115200 baud — streaming LIVE...");
+
+        const decoder = new TextDecoderStream();
+        usbPort.readable.pipeTo(decoder.writable).catch(() => {});
+        usbReader = decoder.readable.getReader();
+
+        let carry = "", buf = [];
+        while (usbStreaming) {
+          const { value, done } = await usbReader.read();
+          if (done) break;
+          carry += value || "";
+          const lines = carry.split(/\r?\n/);
+          carry = lines.pop() || "";
+
+          for (const raw of lines) {
+            const line = raw.trim();
+            if (!line) continue;
+            let obj = null;
+            if (line.startsWith("{") && line.endsWith("}")) {
+              try { obj = JSON.parse(line); } catch (e) {}
+            } else {
+              buf.push(line);
+              if (line.includes("ACS712 Output:") || buf.length >= 10) {
+                const j = buf.join("\n"); buf = [];
+                if (j.includes("SMART CLASSROOM READINGS") || j.includes("ACS712")) {
+                  obj = { device_id: "ESP32_CLASSROOM_01", classroom_code: classroomCode, mode: "LIVE" };
+                  const mT = j.match(/Temperature:\s*([-+]?\d+(?:\.\d+)?)/); if (mT) obj.temperature_c = parseFloat(mT[1]);
+                  const mH = j.match(/Humidity:\s*([-+]?\d+(?:\.\d+)?)/); if (mH) obj.humidity_percent = parseFloat(mH[1]);
+                  const mL = j.match(/LM393 Digital:\s*(\d+)/); if (mL) obj.lm393_digital = parseInt(mL[1]);
+                  const mA = j.match(/ACS712 ADC:\s*(\d+)/); if (mA) obj.acs712_adc_raw = parseInt(mA[1]);
+                  const mV = j.match(/ACS712 Output:\s*([-+]?\d+(?:\.\d+)?)/); if (mV) obj.acs712_output_voltage = parseFloat(mV[1]);
+                }
+              }
+            }
+            if (obj) {
+              const keyEl = document.getElementById("usbApiKey");
+              const key = (keyEl ? keyEl.value.trim() : "") || "change-this-to-a-strong-device-key";
+              obj.classroom_code = obj.classroom_code || classroomCode;
+              obj.mode = "LIVE";
+              obj.wifi_ssid = obj.wifi_ssid || "USB (WebSerial)";
+              obj.ip_address = obj.ip_address || "USB:WebSerial";
+              try {
+                const r = await fetch("/api/v1/telemetry", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", "X-API-Key": key },
+                  body: JSON.stringify(obj),
+                });
+                if (r.ok) {
+                  const resJson = await r.json().catch(() => ({}));
+                  usbPacketCount++;
+                  const nowIso = new Date().toISOString();
+                  usbLastSeenAt = nowIso;
+                  const tVal = obj.temperature_c;
+                  const hVal = obj.humidity_percent ?? obj.humidity_pct;
+                  const cVal = obj.current_a;
+                  const pVal = resJson.power_w ?? (cVal != null ? +(cVal * (lastSnap?.settings?.classroom?.nominal_voltage_v ?? 12)).toFixed(2) : null);
+                  usbReadingsCache.push({
+                    recorded_at: resJson.recorded_at || nowIso,
+                    temperature_c: tVal ?? null,
+                    humidity_pct: hVal ?? null,
+                    dht_valid: tVal != null && hVal != null,
+                    motion_detected: !!(obj.lm393_digital || obj.pir_motion),
+                    occupancy_status: resJson.occupancy_status || ((obj.lm393_digital || obj.pir_motion) ? "ACTIVE" : "INACTIVE"),
+                    current_a: cVal ?? null,
+                    current_valid: cVal != null && resJson.power_w !== null,
+                    power_w: pVal,
+                    comfort_score: resJson.comfort_score ?? null,
+                    ldr_mode: "ANALOG",
+                    sound_mode: "DIGITAL"
+                  });
+                  if (usbReadingsCache.length > 15) usbReadingsCache = usbReadingsCache.slice(-15);
+                  setEl("browserUsbState", pill(`USB LIVE (${usbPacketCount} pkts)`, "green"), true);
+                  updateUsbLog(`[LIVE #${usbPacketCount}] T=${obj.temperature_c ?? "—"}°C H=${obj.humidity_percent ?? "—"}% I=${obj.current_a ?? "—"}A`);
+                  if (lastSnap) patchPage(lastSnap);
+                  if (Date.now() - usbLastDispatchAt > 1200) {
+                    usbLastDispatchAt = Date.now();
+                    syncSnapshot(true);
+                  }
+                } else {
+                  const errTxt = await r.text();
+                  updateUsbLog(`[HTTP ${r.status}] ${errTxt.slice(0, 120)}`);
+                }
+              } catch (netErr) {
+                updateUsbLog(`[Net Error] ${netErr.message}`);
+              }
+            }
+          }
+        }
+      } catch (e) {
+        usbStreaming = false;
+        updateUsbLog("[USB Error] " + e.message);
+      }
+    }
+
+    async function disconnectBrowserUsb() {
+      usbStreaming = false;
+      try { if (usbReader) await usbReader.cancel(); } catch (e) {}
+      try { if (usbPort) await usbPort.close(); } catch (e) {}
+      usbPort = null;
+      usbReader = null;
+      setEl("browserUsbState", pill("Disconnected", "slate"), true);
+      const cb = document.getElementById("usbConnBtn"); const db = document.getElementById("usbDiscBtn");
+      if (cb) cb.style.display = "inline-block";
+      if (db) db.style.display = "none";
+      updateUsbLog("[USB] Disconnected.");
+    }
+
+    async function scanBrowserCameras() {
+      const el = document.getElementById("browserCamList");
+      if (!el || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      const cams = devs.filter(d => d.kind === "videoinput");
+      el.innerHTML = cams.length
+        ? `<b>Detected Cameras (${cams.length}):</b> ${cams.map((c, i) => c.label || `Camera #${i + 1}`).join(", ")}`
+        : "<b>Detected Cameras:</b> None";
+    }
+
+    // =========================================================================
+    // Camera, Settings, Hardware Actions
+    // =========================================================================
     async function startCamera() {
       try {
         camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
         const v = document.getElementById("camVideo");
-        v.srcObject = camStream;
-        document.getElementById("presencePill").innerHTML = pill("CAMERA LIVE", "green");
-        document.getElementById("camStatusText").textContent = "Loading person detector...";
+        if (v) v.srcObject = camStream;
+        setEl("presencePill", pill("CAMERA LIVE", "green"), true);
+        setEl("camStatusText", "Loading person detector...");
         if (!cocoModel && window.cocoSsd) cocoModel = await cocoSsd.load();
-        document.getElementById("camStatusText").textContent = "Live camera ready! Click Auto-Monitor or Train.";
+        setEl("camStatusText", "Live camera ready! Click Auto-Monitor or Train.");
       } catch (e) {
-        const el = document.getElementById("camStatusText");
-        if (el) el.textContent = "Camera unavailable: " + e.message;
+        setEl("camStatusText", "Camera unavailable: " + e.message);
       }
     }
 
@@ -576,7 +973,7 @@
         const [x, y, w, h] = p.bbox;
         ctx.strokeRect(x, y, w, h);
         ctx.fillStyle = "#16A34A";
-        ctx.fillText(`Student (${Math.round(p.score*100)}%)`, x + 4, Math.max(18, y - 6));
+        ctx.fillText(`Student (${Math.round(p.score * 100)}%)`, x + 4, Math.max(18, y - 6));
       });
       return people.length;
     }
@@ -584,15 +981,15 @@
     async function saveCamSample(label) {
       const b64 = captureCamBase64();
       if (!b64) return alert("Start Live Camera first!");
-      const d = await apiPost("/api/v1/camera/sample", { classroom_code: classroomCode, label, image_base64: b64 });
-      document.getElementById("camTrainText").innerHTML = `Samples — Empty: <b>${d.empty_samples}</b> · Present: <b>${d.present_samples}</b> · ${d.trained ? "Trained" : "Not trained yet"}`;
+      await apiPost("/api/v1/camera/sample", { classroom_code: classroomCode, label, image_base64: b64 });
+      syncSnapshot(true);
     }
 
     async function trainCamModel() {
       const d = await apiPost(`/api/v1/camera/train?classroom_code=${classroomCode}`);
       if (d.trained) {
-        document.getElementById("camStatusText").innerHTML = `<b>Camera AI trained!</b> Accuracy: ${Math.round(d.train_accuracy*100)}%`;
-        document.getElementById("camTrainText").innerHTML = `Samples — Empty: <b>${d.empty_samples}</b> · Present: <b>${d.present_samples}</b> · <b>Trained (${Math.round(d.train_accuracy*100)}%)</b>`;
+        setEl("camStatusText", `<b>Camera AI trained!</b> Accuracy: ${Math.round(d.train_accuracy * 100)}%`, true);
+        syncSnapshot(true);
       } else {
         alert(d.message || "Capture at least 2 Empty and 2 Students Present frames.");
       }
@@ -609,14 +1006,11 @@
         persons_detected: persons,
         send_alert: true
       });
-      document.getElementById("presencePill").innerHTML = d.students_present
-        ? pill(`STUDENTS PRESENT (${persons ?? "AI"})`, "green")
-        : pill("CLASSROOM FREE (0)", "amber");
+      setEl("presencePill", d.students_present ? pill(`STUDENTS PRESENT (${persons ?? "AI"})`, "green") : pill("CLASSROOM FREE (0)", "amber"), true);
       let txt = `Detector: <b>${d.model_used}</b> · Occupancy: <b>${d.occupancy_status}</b>`;
-      if (d.teacher_notification) {
-        txt += `<br/>Teacher Text (${d.teacher_notification.event_type}): <b>${d.teacher_notification.status}</b>`;
-      }
-      document.getElementById("camStatusText").innerHTML = txt;
+      if (d.teacher_notification) txt += `<br/>Teacher Text: <b>${d.teacher_notification.status}</b>`;
+      setEl("camStatusText", txt, true);
+      syncSnapshot(true);
     }
 
     function toggleCamAuto() {
@@ -624,36 +1018,13 @@
       camAutoOn = !camAutoOn;
       const btn = document.getElementById("camAutoBtn");
       if (camAutoOn) {
-        btn.textContent = "Auto-Monitor + Text Teacher: ON";
+        if (btn) btn.textContent = "Auto-Monitor: ON";
         detectCamNow();
         camAutoTimer = setInterval(detectCamNow, 3000);
       } else {
-        btn.textContent = "Auto-Monitor + Text Teacher: OFF";
-        stopCameraAuto();
+        if (btn) btn.textContent = "Auto-Monitor: OFF";
+        if (camAutoTimer) { clearInterval(camAutoTimer); camAutoTimer = null; }
       }
-    }
-
-    async function setMode(mode) { await apiPost("/api/v1/settings/mode", { mode }); await refreshAll(); }
-    async function triggerDemo(scenario) { await apiPost("/api/v1/demo/trigger", { classroom_code: classroomCode, scenario, ticks: 1 }); await refreshAll(); }
-    async function retrainAI() { await apiPost(`/api/v1/anomalies/retrain?classroom_code=${classroomCode}&mode=${activeMode}`); await refreshAll(); }
-    async function sendTestTeacherMsg() {
-      const res = await apiPost("/api/v1/notifications/test", { classroom_code: classroomCode, event_type: "CLASSROOM_FREE" });
-      await renderPage();
-      const el = document.getElementById("testMsgResult");
-      if (el) el.textContent = `${res.status}: ${res.provider_response}`;
-    }
-    async function saveTeacherSettings() {
-      const body = {
-        teacher_name: document.getElementById("tName").value,
-        notify_channel: document.getElementById("tChan").value,
-        notify_on_free: document.getElementById("tOnFree").checked,
-        notify_on_presence: document.getElementById("tOnPres").checked,
-        notify_on_idle_waste: document.getElementById("tOnWaste").checked
-      };
-      const phone = document.getElementById("tPhone").value.trim();
-      if (phone) body.teacher_phone = phone;
-      await apiPost("/api/v1/notifications/settings", body);
-      await refreshAll();
     }
 
     async function bindComponentsNow() {
@@ -665,89 +1036,115 @@
         lm393_role: role,
         current_sensor_model: document.getElementById("bindCurr").value,
         ldr_mode: role === "LDR" ? "DIGITAL" : "ANALOG",
-        sound_mode: role === "SOUND" ? "DIGITAL" : "ANALOG"
-      });
-      await renderPage();
-    }
-
-    async function scanBrowserCameras() {
-      const el = document.getElementById("browserCamList");
-      if (!el || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
-      const devs = await navigator.mediaDevices.enumerateDevices();
-      const cams = devs.filter(d => d.kind === "videoinput");
-      el.innerHTML = cams.length
-        ? `<b>Detected Cameras (${cams.length}):</b> ${cams.map((c, i) => c.label || `Camera #${i+1}`).join(", ")}`
-        : "<b>Detected Cameras:</b> None";
-    }
-
-    async function connectBrowserUsb() {
-      if (!("serial" in navigator)) return alert("Web Serial requires Chrome or Edge.");
-      try {
-        const port = await navigator.serial.requestPort();
-        await port.open({ baudRate: 115200 });
-        document.getElementById("browserUsbState").innerHTML = pill("USB Connected", "green");
-        const decoder = new TextDecoderStream();
-        port.readable.pipeTo(decoder.writable);
-        const reader = decoder.readable.getReader();
-        let carry = "", buf = [];
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          carry += value || "";
-          const lines = carry.split(/\r?\n/);
-          carry = lines.pop() || "";
-          for (const raw of lines) {
-            const line = raw.trim();
-            if (!line) continue;
-            let obj = null;
-            if (line.startsWith("{") && line.endsWith("}")) {
-              try { obj = JSON.parse(line); } catch (e) {}
-            } else {
-              buf.push(line);
-              if (line.includes("ACS712 Output:") || buf.length >= 10) {
-                const j = buf.join("\n"); buf = [];
-                if (j.includes("SMART CLASSROOM READINGS") || j.includes("ACS712")) {
-                  obj = { device_id: "ESP32_CLASSROOM_01", classroom_code: classroomCode, mode: "LIVE" };
-                  const mT = j.match(/Temperature:\s*([-+]?\d+(?:\.\d+)?)/); if (mT) obj.temperature_c = parseFloat(mT[1]);
-                  const mH = j.match(/Humidity:\s*([-+]?\d+(?:\.\d+)?)/); if (mH) obj.humidity_percent = parseFloat(mH[1]);
-                  const mL = j.match(/LM393 Digital:\s*(\d+)/); if (mL) obj.lm393_digital = parseInt(mL[1]);
-                  const mA = j.match(/ACS712 ADC:\s*(\d+)/); if (mA) obj.acs712_adc_raw = parseInt(mA[1]);
-                  const mV = j.match(/ACS712 Output:\s*([-+]?\d+(?:\.\d+)?)/); if (mV) obj.acs712_output_voltage = parseFloat(mV[1]);
-                }
-              }
-            }
-            if (obj) {
-              const keyEl = document.getElementById("usbApiKey");
-              const key = (keyEl ? keyEl.value.trim() : "") || "change-this-to-a-strong-device-key";
-              obj.wifi_ssid = obj.wifi_ssid || "USB (Browser WebSerial)";
-              obj.ip_address = obj.ip_address || "USB:WebSerial";
-              const r = await fetch("/api/v1/telemetry", { method: "POST", headers: { "Content-Type": "application/json", "X-API-Key": key }, body: JSON.stringify(obj) });
-              const logEl = document.getElementById("browserUsbLog");
-              if (logEl) logEl.textContent = `[POST ${r.status}] ${JSON.stringify(obj)}`;
-              if (r.ok) refreshAll().catch(() => {});
-            }
-          }
+        sound_mode: role === "SOUND" ? "DIGITAL" : "ANALOG",
+        pin_config: {
+          dht_gpio: parseInt(document.getElementById("pinDht").value, 10) || 4,
+          lm393_gpio: parseInt(document.getElementById("pinDig").value, 10) || 27,
+          current_gpio: parseInt(document.getElementById("pinCur").value, 10) || 34
         }
+      });
+      showToast("hwSaveToast", "Hardware configuration saved!", true);
+      syncSnapshot(true);
+    }
+
+    async function setMode(mode) {
+      await apiPost("/api/v1/settings/mode", { mode });
+      activeMode = mode;
+      showToast("modeToast", `Switched to ${mode} mode.`, true);
+      syncSnapshot(true);
+    }
+
+    async function triggerDemo(scenario) {
+      await apiPost("/api/v1/demo/trigger", { classroom_code: classroomCode, scenario, ticks: 1 });
+      showToast("modeToast", `Triggered demo scenario: ${scenario}`, true);
+      syncSnapshot(true);
+    }
+    async function seedDemo() {
+      await apiPost(`/api/v1/demo/seed?classroom_code=${classroomCode}&count=48`);
+      showToast("modeToast", "Seeded 48 baseline DEMO points.", true);
+      syncSnapshot(true);
+    }
+    async function resetDemo() {
+      await apiPost("/api/v1/demo/reset", null, "DELETE");
+      showToast("modeToast", "Cleared DEMO data.", true);
+      syncSnapshot(true);
+    }
+
+    async function saveClassroomSettings() {
+      const tMin = parseFloat(document.getElementById("cfgTmin").value);
+      const tMax = parseFloat(document.getElementById("cfgTmax").value);
+      const hMin = parseFloat(document.getElementById("cfgHmin").value);
+      const hMax = parseFloat(document.getElementById("cfgHmax").value);
+      if (tMin >= tMax || hMin >= hMax) {
+        return showToast("cfgToast", "Min threshold must be lower than Max threshold.", false);
+      }
+      await apiPost(`/api/v1/settings/classroom/${classroomCode}`, {
+        nominal_voltage_v: parseFloat(document.getElementById("cfgVolt").value),
+        supply_type: document.getElementById("cfgSup").value,
+        standby_power_threshold_w: parseFloat(document.getElementById("cfgStandby").value),
+        occupancy_timeout_sec: parseInt(document.getElementById("cfgTimeout").value, 10),
+        comfort_temp_min: tMin,
+        comfort_temp_max: tMax,
+        comfort_humidity_min: hMin,
+        comfort_humidity_max: hMax
+      }, "PUT");
+      showToast("cfgToast", "Classroom thresholds saved!", true);
+      syncSnapshot(true);
+    }
+
+    async function saveTeacherSettings() {
+      const body = {
+        teacher_name: document.getElementById("tName").value.trim() || "Class Teacher",
+        notify_channel: document.getElementById("tChan").value,
+        notify_on_free: document.getElementById("tOnFree").checked,
+        notify_on_presence: document.getElementById("tOnPres").checked,
+        notify_on_idle_waste: document.getElementById("tOnWaste").checked
+      };
+      const phone = document.getElementById("tPhone").value.trim();
+      if (phone) body.teacher_phone = phone;
+      await apiPost("/api/v1/notifications/settings", body);
+      showToast("notifToast", "Teacher alert settings saved!", true);
+      syncSnapshot(true);
+    }
+
+    async function sendTestTeacherMsg() {
+      const res = await apiPost("/api/v1/notifications/test", { classroom_code: classroomCode, event_type: "CLASSROOM_FREE" });
+      setEl("testMsgResult", `${res.status}: ${res.provider_response}`);
+      syncSnapshot(true);
+    }
+
+    // =========================================================================
+    // Smooth Background Poller (Single Snapshot Request, Zero Blink)
+    // =========================================================================
+    let syncInFlight = false;
+    async function syncSnapshot(force = false) {
+      if (syncInFlight && !force) return;
+      syncInFlight = true;
+      try {
+        const modeParam = usbStreaming ? "&mode=LIVE" : "";
+        const snap = await apiGet(`/api/v1/live-snapshot?classroom_code=${classroomCode}${modeParam}`);
+        const firstLoad = !lastSnap;
+        lastSnap = snap;
+        buildPageShell();
+        patchPage(snap);
+        if (firstLoad && activePage === "hardware") hydrateHardwareForm(snap.hardware_scan);
+        if (firstLoad && activePage === "settings") hydrateSettingsForms(snap);
       } catch (e) {
-        const el = document.getElementById("browserUsbLog");
-        if (el) el.textContent = "USB Error: " + e.message;
+        // Keep last valid state on transient error instead of flashing DEMO mode!
+        console.warn("Snapshot sync skipped:", e.message);
+      } finally {
+        syncInFlight = false;
       }
     }
 
-    let refreshBusy = false;
     setInterval(() => {
       const chk = document.getElementById("autoLiveChk");
-      if (!chk || !chk.checked || refreshBusy) return;
-      if (activePage === "settings") return;
-      if (activePage === "occupancy" && camStream) return;
-      if (document.activeElement && ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
-      refreshBusy = true;
-      refreshAll().catch(() => {}).finally(() => { refreshBusy = false; });
+      if (!chk || !chk.checked) return;
+      syncSnapshot(false);
     }, 2000);
 
-    refreshAll().catch(err => {
-      document.getElementById("content").innerHTML = `<div class="alert-box">Backend error: ${err.message}</div>`;
-    });
+    buildPageShell();
+    syncSnapshot(true);
   </script>
 </body>
 </html>

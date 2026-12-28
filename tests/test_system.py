@@ -443,3 +443,34 @@ def test_unconnected_adc_zero_and_online_device_priority(client):
     latest = client.get("/api/v1/readings", params={"classroom_code": "CR-101", "mode": "LIVE", "limit": 1}).json()["readings"][0]
     assert latest["current_valid"] is False
     assert latest["current_a"] is None
+
+
+def test_zero_offset_zero_and_live_snapshot(client):
+    # Ensure DEMO mode initially, then ingest ESP32 packet with current_zero_offset_v=0.0
+    client.post("/api/v1/settings/mode", json={"mode": "DEMO"})
+    r = client.post(
+        "/api/v1/telemetry",
+        json={
+            "device_id": "ESP32_CLASSROOM_01",
+            "classroom_code": "CR-101",
+            "mode": "LIVE",
+            "temperature_c": 26.4,
+            "humidity_percent": 58.0,
+            "lm393_digital": 1,
+            "acs712_adc_raw": 0,
+            "acs712_output_voltage": 0.0,
+            "current_zero_offset_v": 0.0,
+            "wifi_ssid": "USB (COM5)",
+            "ip_address": "USB:COM5",
+        },
+        headers={"X-API-Key": "test-secret-key"},
+    )
+    assert r.status_code == 200
+    assert r.json()["mode"] == "LIVE"
+
+    snap = client.get("/api/v1/live-snapshot", params={"classroom_code": "CR-101"})
+    assert snap.status_code == 200
+    data = snap.json()
+    assert data["active_mode"] == "LIVE"
+    assert data["live_device"]["connection_status"] == "ONLINE"
+    assert len(data["readings"]) >= 1

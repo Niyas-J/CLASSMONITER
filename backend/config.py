@@ -2,7 +2,17 @@
 
 from functools import lru_cache
 import os
+import socket
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _is_tcp_port_open(host: str, port: int, timeout: float = 0.4) -> bool:
+    """Quickly probe whether a local database port is reachable."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
 
 
 class Settings(BaseSettings):
@@ -56,6 +66,10 @@ class Settings(BaseSettings):
             return "sqlite:////tmp/smart_classroom_vercel.db"
         if self.database_url:
             return self.database_url
+        if self.mysql_host in ("127.0.0.1", "localhost") and not _is_tcp_port_open(
+            self.mysql_host, self.mysql_port
+        ):
+            return "sqlite:///./smart_classroom.db"
         return (
             f"mysql+pymysql://{self.mysql_user}:{self.mysql_password}"
             f"@{self.mysql_host}:{self.mysql_port}/{self.mysql_database}"

@@ -1,21 +1,10 @@
-"""Main Streamlit Dashboard Entry Point — Clean 9-Page Navigation."""
+"""Main Streamlit Dashboard Entry Point — Clean 4-Slot Navigation (Zero Iframe Reload)."""
 
 import streamlit as st
 
 from frontend.api_client import BackendAPIError, api_get
-from frontend.pages_core import (
-    render_anomalies,
-    render_comfort,
-    render_dashboard,
-    render_energy,
-    render_live_monitoring,
-    render_occupancy,
-)
-from frontend.pages_ops import (
-    render_hardware,
-    render_recommendations,
-    render_settings,
-)
+from frontend.pages_core import render_dashboard, render_occupancy
+from frontend.pages_ops import render_hardware, render_settings
 from frontend.styles import inject_theme, render_mode_banner, status_pill
 
 
@@ -29,22 +18,20 @@ st.set_page_config(
 inject_theme()
 
 NAV_ITEMS = [
-    "Dashboard",
-    "Live Monitoring",
-    "Occupancy",
-    "Energy Monitoring",
-    "Comfort Analysis",
-    "AI Anomaly Detection",
-    "Smart Recommendations",
-    "Hardware Connection",
-    "System Settings",
+    "Live Dashboard",
+    "Presence & Camera",
+    "Hardware & USB",
+    "Settings",
 ]
 
 
 def main() -> None:
     try:
         health = api_get("/api/v1/health")
-        mode = health.get("active_mode", "DEMO")
+        raw_mode = health.get("active_mode")
+        if raw_mode in ("LIVE", "DEMO"):
+            st.session_state["last_known_mode"] = raw_mode
+        mode = st.session_state.get("last_known_mode", "DEMO")
         summary = api_get("/api/v1/summary", {"mode": mode})
     except BackendAPIError as exc:
         st.error(
@@ -64,7 +51,7 @@ def main() -> None:
                     Smart Classroom
                 </div>
                 <div style="font-size:0.78rem;color:#64748B;">
-                    Comfort & Energy Optimization
+                    Live Comfort &amp; Energy Monitor
                 </div>
             </div>
             """,
@@ -85,54 +72,47 @@ def main() -> None:
         if unread > 0:
             st.warning(f"{unread} unread alert(s)")
 
-        auto_refresh = st.checkbox("Auto-refresh (2s)", value=(mode == "LIVE"))
+        auto_refresh = st.checkbox("Auto-refresh Dashboard (3s)", value=(mode == "LIVE"))
         if st.button("Refresh", width="stretch"):
             st.rerun()
 
-    live_poll_pages = {
-        "Dashboard",
-        "Live Monitoring",
-        "Energy Monitoring",
-        "Comfort Analysis",
-        "AI Anomaly Detection",
-        "Smart Recommendations",
-        "Hardware Connection",
-    }
-    poll_interval = 2 if (auto_refresh and selected_page in live_poll_pages) else None
+    # Only Live Dashboard runs inside an auto-refresh fragment so interactive
+    # USB Serial and Live Camera iframes never reload or disconnect!
+    if selected_page == "Live Dashboard":
+        poll_interval = 3 if auto_refresh else None
 
-    @st.fragment(run_every=poll_interval)
-    def _render_live_view() -> None:
-        try:
-            curr_health = api_get("/api/v1/health")
-            curr_mode = curr_health.get("active_mode", mode)
-            curr_summary = api_get("/api/v1/summary", {"mode": curr_mode})
-            render_mode_banner(
-                mode=curr_mode,
-                esp32_status=curr_summary.get("esp32_connection_status", "NEVER_CONNECTED"),
-                last_seen=curr_summary.get("esp32_last_seen_at"),
-            )
-            if selected_page == "Dashboard":
-                render_dashboard(curr_mode, selected_classroom)
-            elif selected_page == "Live Monitoring":
-                render_live_monitoring(curr_mode, selected_classroom)
-            elif selected_page == "Occupancy":
-                render_occupancy(curr_mode, selected_classroom)
-            elif selected_page == "Energy Monitoring":
-                render_energy(curr_mode, selected_classroom)
-            elif selected_page == "Comfort Analysis":
-                render_comfort(curr_mode, selected_classroom)
-            elif selected_page == "AI Anomaly Detection":
-                render_anomalies(curr_mode, selected_classroom)
-            elif selected_page == "Smart Recommendations":
-                render_recommendations(curr_mode, selected_classroom)
-            elif selected_page == "Hardware Connection":
-                render_hardware(curr_mode, selected_classroom)
-            elif selected_page == "System Settings":
-                render_settings(curr_mode, selected_classroom)
-        except BackendAPIError as exc:
-            st.error(f"Backend API communication error: {exc}")
+        @st.fragment(run_every=poll_interval)
+        def _render_live_dashboard() -> None:
+            try:
+                snap = api_get("/api/v1/live-snapshot", {"classroom_code": selected_classroom})
+                curr_mode = snap.get("active_mode")
+                if curr_mode in ("LIVE", "DEMO"):
+                    st.session_state["last_known_mode"] = curr_mode
+                else:
+                    curr_mode = st.session_state.get("last_known_mode", mode)
+                curr_summary = snap.get("summary", summary)
+                render_mode_banner(
+                    mode=curr_mode,
+                    esp32_status=curr_summary.get("esp32_connection_status", "NEVER_CONNECTED"),
+                    last_seen=curr_summary.get("esp32_last_seen_at"),
+                )
+                render_dashboard(curr_mode, selected_classroom, snap=snap)
+            except BackendAPIError as exc:
+                st.error(f"Backend API communication error: {exc}")
 
-    _render_live_view()
+        _render_live_dashboard()
+    else:
+        render_mode_banner(
+            mode=mode,
+            esp32_status=summary.get("esp32_connection_status", "NEVER_CONNECTED"),
+            last_seen=summary.get("esp32_last_seen_at"),
+        )
+        if selected_page == "Presence & Camera":
+            render_occupancy(mode, selected_classroom)
+        elif selected_page == "Hardware & USB":
+            render_hardware(mode, selected_classroom)
+        elif selected_page == "Settings":
+            render_settings(mode, selected_classroom)
 
 
 if __name__ == "__main__":

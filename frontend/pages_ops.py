@@ -169,11 +169,6 @@ def render_hardware(mode: str, classroom_code: str) -> None:
             st.success(f"Connected components on `{res['device_id']}`: DHT={res['dht_model']}, Digital={res['lm393_role']}, Current={res['current_sensor_model']}")
             st.rerun()
 
-    st.info(
-        "**Diagnostic Distinction:** Software communication status (HTTP/Wi-Fi heartbeats and ADC rail checks) "
-        "is shown separately from verified physical sensor health. Missing sensors display `NOT CONNECTED` or `NOT CONFIGURED`."
-    )
-
     primary = live_devs[0] if live_devs else None
     c1, c2, c3, c4 = st.columns(4)
     with c1:
@@ -181,15 +176,17 @@ def render_hardware(mode: str, classroom_code: str) -> None:
         tone = "green" if conn == "ONLINE" else ("red" if conn == "OFFLINE" else "slate")
         kpi_card("ESP32 Status", conn, f"Device ID: {primary['device_id'] if primary else 'NOT CONFIGURED'}", status_pill(conn, tone))
     with c2:
-        ssid = primary.get("wifi_ssid") or "NOT CONNECTED" if primary else "NOT CONNECTED"
-        rssi = f"{primary['wifi_rssi']} dBm" if primary and primary.get("wifi_rssi") is not None else "—"
-        kpi_card("Wi-Fi Connection", ssid, f"Signal RSSI: {rssi}", status_pill("Wi-Fi", "blue"))
+        ip_addr = primary.get("ip_address") or "" if primary else ""
+        is_usb = ip_addr.startswith("USB")
+        ssid = primary.get("wifi_ssid") or ("USB Serial" if is_usb else "NOT CONNECTED") if primary else "NOT CONNECTED"
+        rssi = f"{primary['wifi_rssi']} dBm" if primary and primary.get("wifi_rssi") is not None else ("Wired USB" if is_usb else "—")
+        kpi_card("Transport", ssid, f"Link: {rssi}", status_pill("USB" if is_usb else "Wi-Fi", "blue"))
     with c3:
         api_ok = health.get("status") == "ok"
         kpi_card("API & Database", "ONLINE" if api_ok else "ERROR", f"{health.get('database', '—')}", status_pill("HTTP 200" if api_ok else "ERR", "green" if api_ok else "red"))
     with c4:
         last_tx = _fmt_ts(primary.get("last_telemetry_at")) if primary else "—"
-        kpi_card("Last Data Received", last_tx, f"IP: {primary.get('ip_address') or '—' if primary else '—'}", status_pill("Telemetry", "slate"))
+        kpi_card("Last Data Received", last_tx, f"Addr: {ip_addr or '—'}", status_pill("Telemetry", "slate"))
 
     st.markdown("#### Latest LIVE Readings")
     if latest_live:

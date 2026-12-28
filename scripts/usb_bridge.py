@@ -39,6 +39,10 @@ def find_esp32_port() -> str | None:
         desc = f"{p.description} {p.manufacturer or ''} {p.hwid or ''}".lower()
         if any(kw in desc for kw in preferred_keywords):
             return p.device
+    for p in ports:
+        desc = f"{p.description} {p.manufacturer or ''}".lower()
+        if "bluetooth" not in desc and p.device.upper() != "COM1":
+            return p.device
     return ports[0].device
 
 
@@ -121,7 +125,14 @@ def run_usb_bridge() -> None:
 
         print(f"[USB] Detected ESP32 on {port} — connecting at {BAUD_RATE} baud...")
         try:
-            with serial.Serial(port, BAUD_RATE, timeout=0.5) as ser:
+            ser = serial.Serial()
+            ser.port = port
+            ser.baudrate = BAUD_RATE
+            ser.timeout = 0.5
+            ser.dtr = False
+            ser.rts = False
+            ser.open()
+            with ser:
                 print(f"[USB] Connected to {port}! Streaming live readings...")
                 text_buf: list[str] = []
                 while True:

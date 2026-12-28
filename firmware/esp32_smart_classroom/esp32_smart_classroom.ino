@@ -26,16 +26,20 @@ DHT dht(PIN_DHT, DHT_TYPE);
 WiFiClient plainClient;
 WiFiClientSecure secureClient;
 HTTPClient http;
-bool httpInitialized = false;
 
 float zeroOffsetVolts = DEFAULT_ZERO_VOLTS;
 unsigned long lastTelemetryMs = 0;
 unsigned long lastWifiAttemptMs = 0;
 
+float lastValidTemp = NAN;
+float lastValidHum = NAN;
+uint8_t dhtMissCount = 0;
+
 // ----------------------------------------------------------------------------
 // Non-blocking Fast Wi-Fi Connection
 // ----------------------------------------------------------------------------
 void ensureWiFiFast() {
+  if (strcmp(WIFI_SSID, "YOUR_WIFI_SSID") == 0 || strlen(WIFI_SSID) == 0) return;
   if (WiFi.status() == WL_CONNECTED) return;
 
   unsigned long now = millis();
@@ -59,7 +63,10 @@ void calibrateACS712Zero() {
     delay(2);
   }
   float pinVolts = ((float)mvSum / (float)N) / 1000.0f;
-  zeroOffsetVolts = pinVolts * ACS712_DIVIDER_GAIN;
+  float measuredZero = pinVolts * ACS712_DIVIDER_GAIN;
+  if (measuredZero >= 0.40f) {
+    zeroOffsetVolts = measuredZero;
+  }
   Serial.printf("[CAL] ACS712 Zero Offset: %.3f V\n", zeroOffsetVolts);
 }
 
@@ -99,10 +106,20 @@ void loop() {
   }
   lastTelemetryMs = now;
 
-  // 1. DHT11 (note: DHT11 hardware refresh rate is ~1 Hz)
+  // 1. DHT11 (cache brief single-cycle misses up to 3s to prevent dashboard flicker)
   float temperature = dht.readTemperature();
   float humidity = dht.readHumidity();
   bool dhtValid = !isnan(temperature) && !isnan(humidity);
+  if (dhtValid) {
+    lastValidTemp = temperature;
+    lastValidHum = humidity;
+    dhtMissCount = 0;
+  } else if (dhtMissCount < 3 && !isnan(lastValidTemp) && !isnan(lastValidHum)) {
+    dhtMissCount++;
+    temperature = lastValidTemp;
+    humidity = lastValidHum;
+    dhtValid = true;
+  }
 
   // 2. LM393 Digital
   int lm393Status = digitalRead(PIN_LM393_DIGITAL);
@@ -147,22 +164,17 @@ void loop() {
   // 5. Fast HTTP POST over Wi-Fi with Keep-Alive & X-API-Key
   if (WiFi.status() == WL_CONNECTED) {
     String url = String(API_TELEMETRY_URL);
-    if (!httpInitialized) {
-      if (url.startsWith("https://")) {
-        http.begin(secureClient, url);
-      } else {
-        http.begin(plainClient, url);
+    bool begun = url.startsWith("https://")
+      ? http.begin(secureClient, url)
+      : http.begin(plainClient, url);
+    if (begun) {
+      http.addHeader("Content-Type", "application/json");
+      http.addHeader("X-API-Key", DEVICE_API_KEY);
+      int code = http.POST(payload);
+      if (code <= 0) {
+        Serial.printf("[HTTP] Error: %s\n", http.errorToString(code).c_str());
       }
-      httpInitialized = true;
-    }
-    http.addHeader("Content-Type", "application/json");
-    http.addHeader("X-API-Key", DEVICE_API_KEY);
-
-    int code = http.POST(payload);
-    if (code <= 0) {
-      Serial.printf("[HTTP] Error: %s\n", http.errorToString(code).c_str());
       http.end();
-      httpInitialized = false;
     }
   }
 }

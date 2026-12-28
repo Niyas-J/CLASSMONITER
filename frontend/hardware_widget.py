@@ -74,6 +74,7 @@ def render_usb_and_device_connector(classroom_code: str) -> None:
         let reader = null;
         let keepReading = false;
         let textBuf = [];
+        let pktCount = 0;
 
         function appendLog(msg) {{
           const el = document.getElementById("serialLog");
@@ -120,12 +121,22 @@ def render_usb_and_device_connector(classroom_code: str) -> None:
         async function forwardTelemetry(obj) {{
           const key = document.getElementById("apiKeyInput").value.trim() || "change-this-to-a-strong-device-key";
           obj.classroom_code = obj.classroom_code || ROOM;
+          obj.mode = "LIVE";
+          obj.wifi_ssid = obj.wifi_ssid || "USB (Browser WebSerial)";
+          obj.ip_address = obj.ip_address || "USB:WebSerial";
           const r = await fetch(`${{API}}/api/v1/telemetry`, {{
             method: "POST",
             headers: {{ "Content-Type": "application/json", "X-API-Key": key }},
             body: JSON.stringify(obj)
           }});
-          appendLog(`[POST ${{r.status}}] ${{JSON.stringify(obj)}}`);
+          if (r.ok) {{
+            pktCount += 1;
+            document.getElementById("usbState").innerHTML = `<b style="color:#16A34A;">USB LIVE (${{pktCount}} pkts)</b>`;
+            appendLog(`[LIVE #${{pktCount}}] T=${{obj.temperature_c ?? "—"}}°C H=${{obj.humidity_percent ?? "—"}}% I=${{obj.current_a ?? "—"}}A`);
+          }} else {{
+            const errTxt = await r.text();
+            appendLog(`[POST ${{r.status}}] ${{errTxt.slice(0, 120)}}`);
+          }}
         }}
 
         async function connectUsbSerial() {{

@@ -111,8 +111,8 @@ class FlatTelemetryPayload(BaseModel):
     acs712_adc_raw: int | None = None
     acs712_output_voltage: float | None = None
     current_a: float | None = None
-    current_zero_offset_v: float = Field(default=2.50, ge=0.5, le=4.5)
-    current_sensitivity_v_per_a: float = Field(default=0.185, gt=0.01, le=1.0)
+    current_zero_offset_v: float | None = Field(default=2.50, ge=0.0, le=5.5)
+    current_sensitivity_v_per_a: float | None = Field(default=0.185, gt=0.01, le=1.0)
     wifi_ssid: str | None = None
     wifi_rssi: int | None = None
     ip_address: str | None = None
@@ -126,6 +126,8 @@ def normalize_flat_payload(flat: FlatTelemetryPayload, lm393_role: str = "PIR") 
     dht_ok = flat.temperature_c is not None and hum is not None
 
     # Compute calibrated ACS712 current (A) from reconstructed 5V sensor output if current_a omitted
+    zero_v = float(flat.current_zero_offset_v) if flat.current_zero_offset_v is not None else 2.50
+    sens_v = float(flat.current_sensitivity_v_per_a) if flat.current_sensitivity_v_per_a is not None else 0.185
     computed_current_a = flat.current_a
     curr_status = "OK"
     if computed_current_a is None:
@@ -137,8 +139,8 @@ def normalize_flat_payload(flat: FlatTelemetryPayload, lm393_role: str = "PIR") 
             computed_current_a = None
             curr_status = "NOT_CONNECTED"
         elif flat.acs712_output_voltage is not None:
-            delta_v = abs(float(flat.acs712_output_voltage) - float(flat.current_zero_offset_v))
-            raw_a = delta_v / float(flat.current_sensitivity_v_per_a)
+            delta_v = abs(float(flat.acs712_output_voltage) - zero_v)
+            raw_a = delta_v / sens_v
             computed_current_a = 0.0 if raw_a < 0.04 else round(raw_a, 4)
         else:
             curr_status = "NOT_CONNECTED"
@@ -195,7 +197,7 @@ def normalize_flat_payload(flat: FlatTelemetryPayload, lm393_role: str = "PIR") 
                     else None
                 ),
                 current_a=computed_current_a,
-                zero_offset_mv=round(float(flat.current_zero_offset_v) * 1000.0, 1),
+                zero_offset_mv=round(zero_v * 1000.0, 1),
                 sensor_status=curr_status,
             ),
         ),

@@ -36,137 +36,100 @@ def _env_status(val: float | None, low: float, high: float, crit_margin: float =
 # 1. Main Dashboard (Clean Card Overview — No Cluttered Graphs)
 # ==============================================================================
 
-def render_dashboard(mode: str, classroom_code: str) -> None:
+def render_dashboard(mode: str, classroom_code: str, snap: dict | None = None) -> None:
     page_header(
-        "Smart Classroom Dashboard",
-        f"Simple live overview of student presence, classroom comfort, energy, and teacher alerts ({classroom_code})",
+        "Live Classroom Dashboard",
+        f"Focused overview of active sensors, student presence, power load, and alerts ({classroom_code})",
     )
 
-    readings_resp = api_get("/api/v1/readings", {"classroom_code": classroom_code, "mode": mode, "limit": 20})
-    settings_resp = api_get("/api/v1/settings", {"classroom_code": classroom_code})
-    occ_resp = api_get("/api/v1/occupancy", {"classroom_code": classroom_code, "mode": mode, "limit": 10})
-    energy_resp = api_get("/api/v1/energy", {"classroom_code": classroom_code, "mode": mode, "limit": 20})
-    comfort_resp = api_get("/api/v1/comfort", {"classroom_code": classroom_code, "mode": mode})
-    anom_resp = api_get("/api/v1/anomalies", {"classroom_code": classroom_code, "mode": mode})
-    recs_resp = api_get("/api/v1/recommendations", {"classroom_code": classroom_code, "mode": mode})
-    notif_resp = api_get("/api/v1/notifications", {"classroom_code": classroom_code, "mode": mode, "limit": 5})
+    if snap is None:
+        snap = api_get("/api/v1/live-snapshot", {"classroom_code": classroom_code, "mode": mode})
 
-    cfg = settings_resp["classroom"]
-    readings = readings_resp.get("readings", [])
+    cfg = snap["settings"]["classroom"]
+    readings = snap.get("readings", [])
+    occ_resp = snap["occupancy"]
+    energy_resp = snap["energy"]
+    comfort_resp = snap["comfort"]
+    anom_resp = snap["anomalies"]
+    recs = snap.get("recommendations", [])
+    alerts = snap.get("alerts", {}).get("alerts", [])
+    notif_resp = snap["notifications"]
+    scan = snap.get("hardware_scan", {})
 
-    # Always show Student Presence & Teacher Alert status at top
     occ_st = occ_resp["current_status"]
     pres_lbl = occ_resp.get("presence_label", occ_st)
     occ_tone = "green" if occ_st == "ACTIVE" else ("amber" if occ_st == "INACTIVE" else "slate")
-    latest_notif = notif_resp["logs"][0] if notif_resp.get("logs") else None
-
-    st.markdown("#### Student Presence & Teacher Notification Status")
-    p1, p2, p3 = st.columns(3)
-    with p1:
-        kpi_card(
-            "Classroom Presence",
-            "STUDENTS PRESENT" if occ_st == "ACTIVE" else ("CLASSROOM FREE" if occ_st == "INACTIVE" else "UNKNOWN"),
-            f"Today Active: {occ_resp.get('today_active_minutes', 0):.0f} min · Free: {occ_resp.get('today_free_minutes', 0):.0f} min",
-            status_pill(pres_lbl, occ_tone),
-        )
-    with p2:
-        kpi_card(
-            "Last Motion / Camera Event",
-            _fmt_ts(occ_resp["last_motion_at"]),
-            "Go to Occupancy page for Live Camera & Training",
-            status_pill("Presence", "blue"),
-        )
-    with p3:
-        n_cfg = notif_resp["config"]
-        n_sub = (
-            f"Last: {latest_notif['event_type']} ({latest_notif['delivery_status']})"
-            if latest_notif
-            else f"Channel: {n_cfg['notify_channel']} · Phone: {n_cfg['teacher_phone_masked']}"
-        )
-        kpi_card(
-            "Teacher SMS / WhatsApp",
-            n_cfg["teacher_phone_masked"],
-            n_sub,
-            status_pill("Ready" if n_cfg["provider_ready"] else "Setup Needed", "green" if n_cfg["provider_ready"] else "amber"),
-        )
 
     if not readings:
         st.info(
-            "No sensor readings recorded yet in this mode. "
-            "Connect your ESP32, use the **Live Camera** on the **Occupancy** page, or switch to **DEMO** mode in **System Settings**."
+            "Waiting for sensor readings in this mode. "
+            "Connect your ESP32 in **Hardware & USB**, use **Presence & Camera**, or switch to **DEMO** in **Settings**."
         )
-        return
 
-    curr = readings[-1]
-    ts_str = _fmt_ts(curr["recorded_at"])
+    curr = readings[-1] if readings else None
+    ts_str = _fmt_ts(curr["recorded_at"]) if curr else "Waiting"
 
-    # A. Environmental Monitoring
-    st.markdown("#### Environmental Conditions")
-    c1, c2, c3, c4 = st.columns(4)
-    with c1:
-        if curr["dht_valid"] and curr["temperature_c"] is not None:
+    # Row 1: Only the core required live metrics (Presence, Temp, Humidity, Power)
+    r1, r2, r3, r4 = st.columns(4)
+    with r1:
+        kpi_card(
+            "Student Presence",
+            "PRESENT" if occ_st == "ACTIVE" else ("FREE" if occ_st == "INACTIVE" else "WAITING"),
+            f"Active: {occ_resp.get('today_active_minutes', 0):.0f}m · Free: {occ_resp.get('today_free_minutes', 0):.0f}m",
+            status_pill(pres_lbl, occ_tone),
+        )
+    with r2:
+        if curr and curr["dht_valid"] and curr["temperature_c"] is not None:
             t_val = float(curr["temperature_c"])
             lbl, tone = _env_status(t_val, cfg["comfort_temp_min"], cfg["comfort_temp_max"])
-            kpi_card("Temperature (°C)", f"{t_val:.1f} °C", f"Target: {cfg['comfort_temp_min']}–{cfg['comfort_temp_max']} °C · {ts_str}", status_pill(lbl, tone))
+            kpi_card("Temperature", f"{t_val:.1f} °C", f"Target: {cfg['comfort_temp_min']}–{cfg['comfort_temp_max']} °C · {ts_str}", status_pill(lbl, tone))
         else:
-            kpi_card("Temperature (°C)", "NOT CONNECTED", f"DHT unavailable · {ts_str}", status_pill("Critical", "red"))
-
-    with c2:
-        if curr["dht_valid"] and curr["humidity_pct"] is not None:
+            kpi_card("Temperature", "NOT CONNECTED" if curr else "—", f"DHT sensor · {ts_str}", status_pill("Critical" if curr else "Waiting", "red" if curr else "slate"))
+    with r3:
+        if curr and curr["dht_valid"] and curr["humidity_pct"] is not None:
             h_val = float(curr["humidity_pct"])
             lbl, tone = _env_status(h_val, cfg["comfort_humidity_min"], cfg["comfort_humidity_max"], crit_margin=10.0)
-            kpi_card("Humidity (%)", f"{h_val:.1f} %", f"Target: {cfg['comfort_humidity_min']}–{cfg['comfort_humidity_max']} % · {ts_str}", status_pill(lbl, tone))
+            kpi_card("Humidity", f"{h_val:.1f} %", f"Target: {cfg['comfort_humidity_min']}–{cfg['comfort_humidity_max']} % · {ts_str}", status_pill(lbl, tone))
         else:
-            kpi_card("Humidity (%)", "NOT CONNECTED", f"DHT unavailable · {ts_str}", status_pill("Critical", "red"))
-
-    with c3:
-        if curr["ldr_valid"] and (curr["estimated_lux"] is not None or curr["ldr_raw"] is not None):
-            l_str = f"{curr['estimated_lux']:.0f} lux" if curr["estimated_lux"] is not None else f"ADC {curr['ldr_raw']}"
-            low_l = (curr["estimated_lux"] is not None and float(curr["estimated_lux"]) < cfg["comfort_lux_min"]) or (
-                curr["ldr_raw"] is not None and int(curr["ldr_raw"]) < cfg["ldr_raw_min"]
-            )
-            kpi_card("Light Intensity", l_str, f"Mode: {curr['ldr_mode']} · {ts_str}", status_pill("Warning" if low_l else "Normal", "amber" if low_l else "green"))
-        else:
-            kpi_card("Light Intensity", "NOT CONNECTED", f"No LDR signal · {ts_str}", status_pill("Critical", "red"))
-
-    with c4:
-        if curr["sound_valid"] and (curr["estimated_db"] is not None or curr["sound_raw"] is not None):
-            s_str = f"{curr['estimated_db']:.1f} dB" if curr["estimated_db"] is not None else f"ADC {curr['sound_raw']}"
-            loud = (curr["estimated_db"] is not None and float(curr["estimated_db"]) > cfg["noise_db_threshold"]) or (
-                curr["sound_raw"] is not None and int(curr["sound_raw"]) > cfg["noise_raw_threshold"]
-            )
-            kpi_card("Noise Level", s_str, f"Mode: {curr['sound_mode']} · {ts_str}", status_pill("Warning" if loud else "Normal", "amber" if loud else "green"))
-        else:
-            kpi_card("Noise Level", "NOT CONNECTED", f"No sound signal · {ts_str}", status_pill("Critical", "red"))
-
-    # B. Energy, Comfort & AI Summary
-    st.markdown("#### Energy, Comfort & AI Summary")
-    e1, e2, e3 = st.columns(3)
-    with e1:
+            kpi_card("Humidity", "NOT CONNECTED" if curr else "—", f"DHT sensor · {ts_str}", status_pill("Critical" if curr else "Waiting", "red" if curr else "slate"))
+    with r4:
         e_lat = energy_resp["latest"]
-        if curr["current_valid"] and e_lat["power_w"] is not None:
-            kpi_card("Energy Monitoring", f"{e_lat['power_w']:.2f} W", f"{e_lat['current_a']:.3f} A @ {energy_resp['nominal_voltage_v']:.1f}V · {e_lat['cumulative_kwh']:.4f} kWh", status_pill("Measured", "blue"))
+        if curr and curr["current_valid"] and e_lat["power_w"] is not None:
+            kpi_card("Electrical Power", f"{e_lat['power_w']:.2f} W", f"{e_lat['current_a']:.3f} A @ {energy_resp['nominal_voltage_v']:.1f}V · {e_lat['cumulative_kwh']:.4f} kWh", status_pill("Measured", "blue"))
         else:
-            kpi_card("Energy Monitoring", "NOT CONFIGURED", "Current sensor not connected or uncalibrated", status_pill("Not Connected", "slate"))
-    with e2:
+            kpi_card("Electrical Power", "NO LOAD / OFF" if curr else "—", "Current sensor idle or uncalibrated", status_pill("Idle", "slate"))
+
+    # Row 2: Mapped Digital Sensor, Comfort & AI, Teacher Alerts
+    m1, m2, m3 = st.columns(3)
+    with m1:
+        role = scan.get("lm393_role", "PIR")
+        if not curr:
+            kpi_card(f"Mapped Sensor ({role})", "—", "Configure in Hardware & USB", status_pill("Waiting", "slate"))
+        elif role == "SOUND":
+            s_val = f"{curr['estimated_db']:.1f} dB" if curr["estimated_db"] is not None else ("TRIGGERED" if curr.get("sound_raw", 0) > 2000 else "QUIET")
+            kpi_card("Mapped Sensor (SOUND)", s_val, f"LM393 Sound ({curr['sound_mode']})", status_pill("Active" if curr["sound_valid"] else "Idle", "blue" if curr["sound_valid"] else "slate"))
+        elif role == "LDR":
+            l_val = f"{curr['estimated_lux']:.0f} lux" if curr["estimated_lux"] is not None else ("BRIGHT" if curr.get("ldr_raw", 0) > 2000 else "DIM")
+            kpi_card("Mapped Sensor (LDR)", l_val, f"LM393 Light ({curr['ldr_mode']})", status_pill("Active" if curr["ldr_valid"] else "Idle", "blue" if curr["ldr_valid"] else "slate"))
+        else:
+            trig = bool(curr["motion_detected"])
+            kpi_card("Mapped Sensor (PIR)", "TRIGGERED" if trig else "NO MOTION", f"GPIO 27 · Timeout {cfg['occupancy_timeout_sec']}s", status_pill("Motion" if trig else "Calm", "green" if trig else "slate"))
+    with m2:
         c_score = comfort_resp["overall_score"]
         c_stat = comfort_resp["status"]
-        c_tone = "green" if c_stat == "OPTIMAL" else ("blue" if c_stat == "ACCEPTABLE" else ("amber" if c_stat == "SUBOPTIMAL" else "red"))
-        kpi_card("Comfort Score (Indicative)", f"{c_score:.1f} / 100" if c_score is not None else "—", "Temp, Humidity & Light index", status_pill(c_stat, c_tone))
-    with e3:
-        anoms = anom_resp.get("anomalies", [])
-        if not anom_resp["model_ready"]:
-            kpi_card("AI Anomaly Detection", f"{anom_resp['valid_samples']} / {anom_resp['min_samples_required']}", "Collecting baseline for Isolation Forest", status_pill("Warmup", "amber"))
-        else:
-            kpi_card("AI Anomaly Detection", f"{len(anoms)} Flagged", f"Isolation Forest ({anom_resp['valid_samples']} samples)", status_pill("Anomaly" if anoms else "Normal", "red" if anoms else "green"))
+        c_tone = "green" if c_stat == "OPTIMAL" else ("blue" if c_stat == "ACCEPTABLE" else ("amber" if c_stat == "SUBOPTIMAL" else "slate"))
+        ai_txt = f"AI: {len(anom_resp.get('anomalies', []))} anomalies" if anom_resp["model_ready"] else f"AI warmup ({anom_resp['valid_samples']}/{anom_resp['min_samples_required']})"
+        kpi_card("Comfort & AI Status", f"{c_score:.1f} / 100" if c_score is not None else "—", ai_txt, status_pill(c_stat, c_tone))
+    with m3:
+        n_cfg = notif_resp["config"]
+        latest_notif = notif_resp["logs"][0] if notif_resp.get("logs") else None
+        n_sub = f"Last: {latest_notif['event_type']} ({latest_notif['delivery_status']})" if latest_notif else f"Channel: {n_cfg['notify_channel']}"
+        kpi_card("Teacher SMS / WhatsApp", n_cfg["teacher_phone_masked"], n_sub, status_pill("Ready" if n_cfg["provider_ready"] else "Setup Needed", "green" if n_cfg["provider_ready"] else "amber"))
 
-    # Smart Recommendations
-    st.markdown("#### Smart Recommendations")
-    recs = recs_resp.get("recommendations", [])
-    if not recs:
-        st.success("Everything looks good — all classroom parameters are within normal limits.")
-    else:
-        for r in recs:
+    # Active Recommendations / Alerts (compact)
+    if recs or alerts:
+        st.markdown("#### Active Recommendations & Alerts")
+        for r in recs[:3]:
             tone = "red" if r["priority"] == "HIGH" else "amber"
             st.markdown(
                 f"""
@@ -175,11 +138,31 @@ def render_dashboard(mode: str, classroom_code: str) -> None:
                         <b>{r['title']}</b>
                         {status_pill(r['priority'], tone)}
                     </div>
-                    <div class="sc-card-sub">{r['description']}<br/><b>Condition:</b> <span class="mono">{r['evidence_summary']}</span></div>
+                    <div class="sc-card-sub">{r['description']} · <span class="mono">{r['evidence_summary']}</span></div>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
+        for a in alerts[:2]:
+            sev_tone = "red" if a["severity"] == "CRITICAL" else "amber"
+            st.markdown(
+                f"""
+                <div class="sc-card">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                        <b>{a['title']}</b>
+                        {status_pill(a['severity'], sev_tone)}
+                    </div>
+                    <div class="sc-card-sub">{a['description']}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+    if readings:
+        st.markdown("#### Recent Live Readings")
+        df = pd.DataFrame(list(reversed(readings)))
+        cols = ["recorded_at", "temperature_c", "humidity_pct", "occupancy_status", "current_a", "power_w", "comfort_score"]
+        st.dataframe(df[[c for c in cols if c in df.columns]], width="stretch", hide_index=True)
 
 
 # ==============================================================================
