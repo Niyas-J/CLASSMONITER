@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     # Teacher SMS / WhatsApp Notification Credentials (Optional)
     teacher_name: str = "Admin"
     teacher_phone: str = "+916360792775"
-    notify_channel: str = "WHATSAPP_CALLMEBOT"
+    notify_channel: str = "TELEGRAM_BOT"
     ntfy_topic: str | None = None
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None

@@ -355,6 +355,12 @@ class TestNotificationRequest(BaseModel):
     event_type: Literal["CLASSROOM_FREE", "STUDENTS_PRESENT", "IDLE_ENERGY_WASTE", "MANUAL_TEST"] = "CLASSROOM_FREE"
 
 
+class TelegramDetectRequest(BaseModel):
+    """Auto-detect Telegram Chat ID from bot updates and connect Telegram alerts."""
+
+    telegram_bot_token: str | None = Field(default=None, max_length=160)
+
+
 class CameraSampleRequest(BaseModel):
     """Labeled camera frame uploaded for training student presence detection."""
 

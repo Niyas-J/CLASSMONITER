@@ -335,16 +335,31 @@ def render_settings(mode: str, classroom_code: str) -> None:
                 st.rerun()
 
     st.markdown("---")
-    st.markdown("#### Teacher Instant Alerts (Phone Push / WhatsApp / Telegram / Agent)")
+    st.markdown("#### Teacher Instant Alerts (Telegram / Phone Push / WhatsApp / Agent)")
     notif_cfg = api_get("/api/v1/notifications", {"classroom_code": classroom_code, "mode": mode})["config"]
-    channels = ["NTFY_PUSH", "WHATSAPP_CALLMEBOT", "TELEGRAM_BOT", "WEBHOOK", "WHATSAPP_TWILIO", "SMS_TWILIO", "DISABLED"]
-    cur_ch = notif_cfg["notify_channel"] if notif_cfg["notify_channel"] in channels else "NTFY_PUSH"
+    channels = ["TELEGRAM_BOT", "NTFY_PUSH", "WHATSAPP_CALLMEBOT", "WEBHOOK", "WHATSAPP_TWILIO", "SMS_TWILIO", "DISABLED"]
+    cur_ch = notif_cfg["notify_channel"] if notif_cfg["notify_channel"] in channels else "TELEGRAM_BOT"
 
     st.info(
-        "**Easiest Setup (10 sec, Free):** Select `NTFY_PUSH`, install the free **ntfy** app on your phone, "
-        "subscribe to a secret topic name (e.g. `smartclass-cr101-yourname`), enter that topic below, and test. "
-        "For **WhatsApp** (`WHATSAPP_CALLMEBOT`), **Telegram** (`TELEGRAM_BOT`), or **Zapier/Make/n8n** (`WEBHOOK`), paste your key/URL directly below."
+        "**Fast 2-Step Telegram Setup:** (1) Message `@BotFather` (`/newbot`) and paste your Bot Token below. "
+        "(2) Send `hi` to your new bot on Telegram, then click **Auto-Detect Telegram Chat ID & Connect**."
     )
+
+    tg_col1, tg_col2 = st.columns([2, 1])
+    with tg_col1:
+        quick_tg_token = st.text_input("Quick Telegram Bot Token (from @BotFather)", value="", type="password", key="quick_tg_tok")
+    with tg_col2:
+        st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
+        if st.button("Auto-Detect Chat ID & Connect", type="primary", width="stretch"):
+            try:
+                det = api_post("/api/v1/notifications/telegram/detect-chat", {"telegram_bot_token": quick_tg_token.strip() or None})
+                if det.get("detected"):
+                    st.success(det["message"])
+                    st.rerun()
+                else:
+                    st.warning(det["message"])
+            except Exception as exc:
+                st.error(f"Telegram detect failed: {exc}")
 
     with st.form("teacher_notif_form"):
         t1, t2, t3 = st.columns(3)

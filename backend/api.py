@@ -40,6 +40,7 @@ from backend.schemas import (
     ModeUpdateRequest,
     SystemTariffRequest,
     TeacherNotificationConfigRequest,
+    TelegramDetectRequest,
     TelemetryPayload,
     TestNotificationRequest,
     CameraDetectRequest,
@@ -1311,6 +1312,81 @@ def send_test_teacher_notification(
         "recipient_masked": entry.recipient_masked if entry else "",
         "message_body": entry.message_body if entry else "",
         "provider_response": entry.provider_response if entry else "",
+    }
+
+
+@app.post("/api/v1/notifications/telegram/detect-chat")
+def detect_telegram_chat_id(
+    req: TelegramDetectRequest,
+    db: Session = Depends(get_db),
+):
+    """Auto-detect the user's Telegram Chat ID via getUpdates and connect TELEGRAM_BOT."""
+    import requests as _req
+
+    settings = get_settings()
+    token = (req.telegram_bot_token or "").strip()
+    if not token:
+        token = get_system_setting(db, "telegram_bot_token", "").strip() or (settings.telegram_bot_token or "").strip()
+    if not token:
+        raise HTTPException(status_code=400, detail="Paste your Telegram Bot Token from @BotFather first.")
+
+    try:
+        resp = _req.get(f"https://api.telegram.org/bot{token}/getUpdates", timeout=8)
+    except _req.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"Telegram API error: {exc}") from exc
+
+    if resp.status_code != 200:
+        raise HTTPException(status_code=400, detail=f"Invalid Bot Token or Telegram error (HTTP {resp.status_code}).")
+
+    updates = resp.json().get("result", [])
+    chat_id = None
+    chat_label = ""
+    for item in reversed(updates):
+        msg = item.get("message") or item.get("edited_message") or item.get("channel_post") or item.get("my_chat_member") or {}
+        chat = msg.get("chat") or {}
+        if chat.get("id") is not None:
+            chat_id = str(chat["id"])
+            chat_label = chat.get("username") or chat.get("first_name") or chat.get("title") or chat_id
+            break
+
+    if not chat_id:
+        return {
+            "detected": False,
+            "message": "No message found yet. Open your bot in Telegram, tap Start (or send 'hi'), then click Auto-Detect again.",
+        }
+
+    for k, v in [
+        ("telegram_bot_token", token),
+        ("telegram_chat_id", chat_id),
+        ("notify_channel", "TELEGRAM_BOT"),
+    ]:
+        row = db.query(SystemSetting).filter(SystemSetting.setting_key == k).first()
+        if not row:
+            db.add(SystemSetting(setting_key=k, setting_value=v))
+        else:
+            row.setting_value = v
+
+    test_sent = False
+    try:
+        send_r = _req.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json={
+                "chat_id": chat_id,
+                "text": "Smart Classroom Monitor connected! Live classroom & presence alerts will arrive here.",
+            },
+            timeout=8,
+        )
+        test_sent = 200 <= send_r.status_code < 300
+    except _req.RequestException:
+        test_sent = False
+
+    return {
+        "detected": True,
+        "chat_id": chat_id,
+        "chat_label": chat_label,
+        "notify_channel": "TELEGRAM_BOT",
+        "test_sent": test_sent,
+        "message": f"Connected to Telegram ({chat_label}, chat {chat_id})!" + (" Confirmation sent." if test_sent else ""),
     }
 
 

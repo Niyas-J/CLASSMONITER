@@ -521,3 +521,22 @@ def test_easy_in_ui_notification_channels(client, monkeypatch):
     assert r_hook.status_code == 200
     assert r_hook.json()["status"] == "SENT"
     assert sent_calls[-1][0] == "https://hooks.example.com/trigger"
+
+    # 4. Telegram auto-detect Chat ID endpoint
+    class _MockGetResp:
+        status_code = 200
+
+        def json(self):
+            return {"ok": True, "result": [{"message": {"chat": {"id": 5551234, "username": "niyas_admin"}}}]}
+
+    monkeypatch.setattr("requests.get", lambda url, **kw: _MockGetResp())
+    monkeypatch.setattr("requests.post", _fake_post)
+    det_tg = client.post(
+        "/api/v1/notifications/telegram/detect-chat",
+        json={"telegram_bot_token": "999:XYZ"},
+    )
+    assert det_tg.status_code == 200
+    assert det_tg.json()["detected"] is True
+    assert det_tg.json()["chat_id"] == "5551234"
+    assert det_tg.json()["notify_channel"] == "TELEGRAM_BOT"
+    assert det_tg.json()["test_sent"] is True

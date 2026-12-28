@@ -551,15 +551,15 @@
             </div>
             <div class="grid-3">
               <div><label class="card-label">Alert Channel</label><select id="tChan" onchange="updateChannelUI()">
-                <option value="NTFY_PUSH">Instant Phone Alert (ntfy.sh — Easiest, No API Key)</option>
+                <option value="TELEGRAM_BOT">Telegram Bot (Fastest &amp; Free — 2-Step Setup)</option>
+                <option value="NTFY_PUSH">Instant Phone Alert (ntfy.sh — No API Key)</option>
                 <option value="WHATSAPP_CALLMEBOT">WhatsApp (CallMeBot — Free Key)</option>
-                <option value="TELEGRAM_BOT">Telegram Bot (Free Instant Text)</option>
                 <option value="WEBHOOK">Automation Agent Webhook (Zapier / Make / n8n)</option>
                 <option value="WHATSAPP_TWILIO">WhatsApp (Twilio)</option>
                 <option value="SMS_TWILIO">SMS (Twilio)</option>
                 <option value="DISABLED">Disabled</option>
               </select></div>
-              <div><label class="card-label">Teacher Name</label><input id="tName" value="Class Teacher" /></div>
+              <div><label class="card-label">Teacher / Admin Name</label><input id="tName" value="Admin" /></div>
               <div><label class="card-label">Cooldown (seconds)</label><input id="tCool" type="number" min="10" max="86400" value="60" /></div>
             </div>
 
@@ -569,8 +569,13 @@
               <div id="ntfyWrap"><label class="card-label">ntfy.sh Topic Name (secret channel)</label><input id="tNtfyTopic" placeholder="e.g. smartclass-cr101-alert" /></div>
               <div id="phoneWrap"><label class="card-label">Teacher Phone (+91...)</label><input id="tPhone" placeholder="Leave blank to keep current" /></div>
               <div id="callmebotWrap"><label class="card-label">CallMeBot API Key</label><input id="tCallMeBotKey" type="password" placeholder="Paste CallMeBot key (blank to keep)" /></div>
-              <div id="tgTokenWrap"><label class="card-label">Telegram Bot Token</label><input id="tTgToken" type="password" placeholder="From @BotFather (blank to keep)" /></div>
-              <div id="tgChatWrap"><label class="card-label">Telegram Chat ID</label><input id="tTgChat" placeholder="e.g. 123456789" /></div>
+              <div id="tgTokenWrap"><label class="card-label">1. Telegram Bot Token (from @BotFather)</label><input id="tTgToken" type="password" placeholder="123456:ABC-DEF... (blank to keep)" /></div>
+              <div id="tgChatWrap"><label class="card-label">2. Telegram Chat ID (auto-filled!)</label>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <input id="tTgChat" placeholder="Click Auto-Detect →" />
+                  <button class="btn btn-green" type="button" onclick="autoDetectTelegram()" style="white-space:nowrap;margin-top:4px;">Auto-Detect &amp; Connect</button>
+                </div>
+              </div>
               <div id="webhookWrap"><label class="card-label">Agent Webhook URL (n8n / Zapier / Make)</label><input id="tWebhookUrl" placeholder="https://hook.eu2.make.com/..." /></div>
             </div>
 
@@ -1132,7 +1137,7 @@
       const help = {
         NTFY_PUSH: "<b>Easiest (10 sec, Free, No API Key):</b> Install the <b>ntfy</b> app on your phone (or open <b>ntfy.sh</b>), subscribe to a secret topic name (e.g. <code>smartclass-cr101-yourname</code>), enter the exact same topic below, and click Save.",
         WHATSAPP_CALLMEBOT: "<b>Free WhatsApp:</b> Save <code>+34 644 52 74 88</code>, send <code>I allow callmebot to send me messages</code> on WhatsApp to get your free API key, then enter your phone + API key below.",
-        TELEGRAM_BOT: "<b>Free Telegram:</b> Message <code>@BotFather</code> on Telegram (<code>/newbot</code>) to get a Bot Token, and message <code>@userinfobot</code> for your Chat ID.",
+        TELEGRAM_BOT: "<b>Fast 2-Step Telegram Setup:</b> <b>1)</b> Open <a href='https://t.me/BotFather' target='_blank'><b>@BotFather</b></a>, send <code>/newbot</code>, and paste the Bot Token below. <b>2)</b> Open your new bot on Telegram and send <code>hi</code>, then click <b>Auto-Detect &amp; Connect</b> (no need to look up your Chat ID manually!).",
         WEBHOOK: "<b>Any Agent (Zapier / Make / n8n / IFTTT / SMS Gateway):</b> Paste your webhook URL below. Every alert sends JSON with <code>event_type</code>, <code>classroom_code</code>, <code>phone</code>, and <code>message</code>.",
         WHATSAPP_TWILIO: "<b>Twilio WhatsApp:</b> Requires <code>TWILIO_ACCOUNT_SID</code> and <code>TWILIO_AUTH_TOKEN</code> in <code>.env</code> or Vercel Environment Variables.",
         SMS_TWILIO: "<b>Twilio SMS:</b> Requires <code>TWILIO_ACCOUNT_SID</code>, <code>TWILIO_AUTH_TOKEN</code>, and <code>TWILIO_FROM_NUMBER</code> in <code>.env</code> or Vercel Environment Variables.",
@@ -1164,6 +1169,26 @@
       await apiPost("/api/v1/notifications/settings", body);
       showToast("notifToast", "Alert settings saved! Click 'Send Test Now' to verify.", true);
       syncSnapshot(true);
+    }
+
+    async function autoDetectTelegram() {
+      const tok = document.getElementById("tTgToken").value.trim();
+      try {
+        const res = await apiPost("/api/v1/notifications/telegram/detect-chat", {
+          telegram_bot_token: tok || null
+        });
+        if (res.detected) {
+          document.getElementById("tTgChat").value = res.chat_id;
+          document.getElementById("tChan").value = "TELEGRAM_BOT";
+          updateChannelUI();
+          showToast("notifToast", res.message, true);
+          syncSnapshot(true);
+        } else {
+          showToast("notifToast", res.message, false);
+        }
+      } catch (e) {
+        showToast("notifToast", "Telegram detect failed: " + e.message, false);
+      }
     }
 
     async function sendTestFromSettings() {
