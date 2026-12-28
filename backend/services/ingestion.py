@@ -255,17 +255,27 @@ def process_telemetry(
         mode=mode,
     )
 
-    # Automatic Teacher SMS / WhatsApp Notification on occupancy transitions or idle waste
+    # Automatic Teacher notification on occupancy transitions or periodic 5s alerts
     if notify:
+        cooldown_val = int(get_system_setting(db, "notify_cooldown_sec", "5") or "5")
         if prev_occ == "ACTIVE" and occ_status == "INACTIVE":
             dispatch_teacher_notification(
-                db, classroom=classroom, event_type="CLASSROOM_FREE", now=now, mode=mode, power_w=power_w
+                db, classroom=classroom, event_type="CLASSROOM_FREE", now=now, mode=mode, power_w=power_w, student_count=0
             )
         elif prev_occ in ("INACTIVE", "UNKNOWN") and occ_status == "ACTIVE":
             dispatch_teacher_notification(
                 db, classroom=classroom, event_type="STUDENTS_PRESENT", now=now, mode=mode, power_w=power_w
             )
-        elif (
+        elif cooldown_val <= 30:
+            if occ_status == "ACTIVE":
+                dispatch_teacher_notification(
+                    db, classroom=classroom, event_type="STUDENTS_PRESENT", now=now, mode=mode, power_w=power_w
+                )
+            elif occ_status == "INACTIVE":
+                dispatch_teacher_notification(
+                    db, classroom=classroom, event_type="CLASSROOM_FREE", now=now, mode=mode, power_w=power_w, student_count=0
+                )
+        if (
             occ_status == "INACTIVE"
             and val.current_valid
             and power_w is not None

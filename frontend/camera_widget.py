@@ -239,12 +239,12 @@ def render_live_camera_component(classroom_code: str, mode: str) -> None:
           const pill = document.getElementById("presencePill");
           if (d.students_present) {{
             pill.className = "big-badge b-green";
-            pill.textContent = `STUDENTS PRESENT (${{persons ?? "AI"}})`;
+            pill.textContent = `STUDENTS PRESENT (Count: ${{persons ?? "AI"}})`;
           }} else {{
             pill.className = "big-badge b-amber";
-            pill.textContent = "CLASSROOM FREE (0)";
+            pill.textContent = "NO STUDENTS (Count: 0)";
           }}
-          let noteHtml = `Detector: <b>${{d.model_used}}</b> · Occupancy: <b>${{d.occupancy_status}}</b>`;
+          let noteHtml = `Detector: <b>${{d.model_used}}</b> · Count: <b>${{d.students_present ? (persons ?? "Present") : 0}}</b> · Occupancy: <b>${{d.occupancy_status}}</b>`;
           if (d.teacher_notification) {{
             noteHtml += `<br/>Teacher Text (${{d.teacher_notification.event_type}}): <b>${{d.teacher_notification.status}}</b> — ${{d.teacher_notification.detail || ""}}`;
           }}
@@ -256,11 +256,11 @@ def render_live_camera_component(classroom_code: str, mode: str) -> None:
           autoOn = !autoOn;
           const btn = document.getElementById("autoBtn");
           if (autoOn) {{
-            btn.textContent = "Auto-Monitor + Text Teacher: ON";
+            btn.textContent = "Auto-Monitor (5s) + Text Teacher: ON";
             detectAndNotifyNow();
-            autoTimer = setInterval(detectAndNotifyNow, 3000);
+            autoTimer = setInterval(detectAndNotifyNow, 5000);
           }} else {{
-            btn.textContent = "Auto-Monitor + Text Teacher: OFF";
+            btn.textContent = "Auto-Monitor (5s) + Text Teacher: OFF";
             clearInterval(autoTimer);
           }}
         }}

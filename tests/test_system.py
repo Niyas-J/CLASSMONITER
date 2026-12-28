@@ -540,3 +540,56 @@ def test_easy_in_ui_notification_channels(client, monkeypatch):
     assert det_tg.json()["chat_id"] == "5551234"
     assert det_tg.json()["notify_channel"] == "TELEGRAM_BOT"
     assert det_tg.json()["test_sent"] is True
+
+
+def test_camera_student_count_and_5sec_alerts(client, monkeypatch):
+    from backend.db import get_db_session
+    from backend.models import NotificationLog
+
+    with get_db_session() as db:
+        db.query(NotificationLog).delete()
+
+    class _MockResp:
+        status_code = 200
+        text = "ok"
+
+        def json(self):
+            return {"ok": True}
+
+    monkeypatch.setattr("backend.services.notifications.requests.post", lambda url, **kw: _MockResp())
+    client.post(
+        "/api/v1/notifications/settings",
+        json={
+            "notify_channel": "TELEGRAM_BOT",
+            "telegram_bot_token": "123:ABC",
+            "telegram_chat_id": "99999",
+            "notify_cooldown_sec": 5,
+            "notify_on_free": True,
+            "notify_on_presence": True,
+        },
+    )
+
+    # 3 students detected -> message includes count 3
+    d_pres = client.post(
+        "/api/v1/camera/detect",
+        json={"classroom_code": "CR-101", "mode": "LIVE", "persons_detected": 3, "send_alert": True},
+    )
+    assert d_pres.status_code == 200
+    body_p = d_pres.json()
+    assert body_p["students_present"] is True
+    assert body_p["teacher_notification"]["status"] == "SENT"
+    assert "3 students PRESENT" in body_p["teacher_notification"]["message"]
+
+    # 0 students detected -> immediately sends NO students (Count: 0)
+    d_empty = client.post(
+        "/api/v1/camera/detect",
+        json={"classroom_code": "CR-101", "mode": "LIVE", "persons_detected": 0, "send_alert": True},
+    )
+    assert d_empty.status_code == 200
+    body_e = d_empty.json()
+    assert body_e["students_present"] is False
+    assert body_e["occupancy_status"] == "INACTIVE"
+    assert body_e["teacher_notification"]["event_type"] == "CLASSROOM_FREE"
+    assert body_e["teacher_notification"]["status"] == "SENT"
+    assert "NO students" in body_e["teacher_notification"]["message"]
+    assert "Count: 0" in body_e["teacher_notification"]["message"]

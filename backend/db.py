@@ -180,7 +180,7 @@ def ensure_tables_and_seed(engine=None) -> None:
             "notify_on_free": ("true", "Notify teacher when classroom becomes FREE / no students"),
             "notify_on_presence": ("true", "Notify teacher when students arrive / presence detected"),
             "notify_on_idle_waste": ("true", "Notify teacher when empty classroom still consumes power"),
-            "notify_cooldown_sec": ("300", "Minimum seconds between repeated teacher messages"),
+            "notify_cooldown_sec": ("5", "Minimum seconds between repeated teacher messages"),
             "dht_model": ("DHT11", "Connected DHT sensor model: DHT11 or DHT22"),
             "lm393_role": ("PIR", "Role assigned to LM393/digital pin: PIR, SOUND, or LDR"),
         }

@@ -11,9 +11,9 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.preprocessing import StandardScaler
 from sqlalchemy.orm import Session
 
-from backend.models import CameraSample, Classroom, SensorReading, SystemSetting
+from backend.models import CameraSample, Classroom, OccupancyRecord, SensorReading, SystemSetting
 from backend.services.notifications import dispatch_teacher_notification
-from backend.services.occupancy import get_mode_occupancy_state, update_occupancy_state
+from backend.services.occupancy import update_occupancy_state
 
 
 def decode_base64_image(image_b64: str) -> bytes:
@@ -189,19 +189,13 @@ def evaluate_camera_detection(
         students_present = pred == 1
         model_used = "TRAINED_RANDOM_FOREST"
 
-    # 2. If live COCO-SSD person count is also supplied, combine cleanly
+    # 2. If live COCO-SSD person count is supplied, use live person count directly
     if persons_detected is not None:
-        if persons_detected > 0:
-            students_present = True
-            model_used = "COCO_SSD+TRAINED" if model_used != "NONE" else "LIVE_PERSON_DETECTOR"
-            if confidence is None:
-                confidence = 0.95
-        elif model_used == "NONE":
-            students_present = False
-            model_used = "LIVE_PERSON_DETECTOR"
-            confidence = 0.90
+        students_present = persons_detected > 0
+        model_used = "COCO_SSD+TRAINED" if model_used != "NONE" else "LIVE_PERSON_DETECTOR"
+        if confidence is None:
+            confidence = 0.95 if students_present else 0.90
 
-    prev_occ, _ = get_mode_occupancy_state(db, classroom.id, mode)
     new_occ = update_occupancy_state(
         db,
         classroom=classroom,
@@ -210,7 +204,36 @@ def evaluate_camera_detection(
         mode=mode,
     )
 
-    # Trigger Teacher SMS / WhatsApp text message when students are detected or room becomes free
+    # When camera explicitly sees 0 students, mark classroom FREE immediately instead of waiting 5 min
+    if not students_present and new_occ != "INACTIVE":
+        open_rec = (
+            db.query(OccupancyRecord)
+            .filter(
+                OccupancyRecord.classroom_id == classroom.id,
+                OccupancyRecord.mode == mode,
+                OccupancyRecord.ended_at.is_(None),
+            )
+            .order_by(OccupancyRecord.started_at.desc(), OccupancyRecord.id.desc())
+            .first()
+        )
+        if open_rec and open_rec.status == "ACTIVE":
+            open_rec.ended_at = now
+            open_rec.duration_sec = max(0, int((now - open_rec.started_at).total_seconds()))
+        db.add(
+            OccupancyRecord(
+                classroom_id=classroom.id,
+                status="INACTIVE",
+                started_at=now,
+                last_motion_at=open_rec.last_motion_at if open_rec else None,
+                trigger_source="CAMERA_EMPTY",
+                mode=mode,
+            )
+        )
+        if mode == "LIVE":
+            classroom.current_occupancy_status = "INACTIVE"
+        new_occ = "INACTIVE"
+
+    # Trigger Teacher alert every cooldown interval (default 5s) with live student count
     notif_result = None
     if send_alert:
         latest = (
@@ -221,40 +244,25 @@ def evaluate_camera_detection(
         )
         power_w = latest.power_w if latest else None
 
-        if students_present and prev_occ != "ACTIVE":
-            entry = dispatch_teacher_notification(
-                db,
-                classroom=classroom,
-                event_type="STUDENTS_PRESENT",
-                now=now,
-                mode=mode,
-                power_w=power_w,
-                allow_external_in_demo=True,
-            )
-            if entry:
-                notif_result = {
-                    "event_type": entry.event_type,
-                    "status": entry.delivery_status,
-                    "message": entry.message_body,
-                    "detail": entry.provider_response,
-                }
-        elif (not students_present) and prev_occ == "ACTIVE" and new_occ == "INACTIVE":
-            entry = dispatch_teacher_notification(
-                db,
-                classroom=classroom,
-                event_type="CLASSROOM_FREE",
-                now=now,
-                mode=mode,
-                power_w=power_w,
-                allow_external_in_demo=True,
-            )
-            if entry:
-                notif_result = {
-                    "event_type": entry.event_type,
-                    "status": entry.delivery_status,
-                    "message": entry.message_body,
-                    "detail": entry.provider_response,
-                }
+        ev_type = "STUDENTS_PRESENT" if students_present else "CLASSROOM_FREE"
+        s_count = persons_detected if students_present else 0
+        entry = dispatch_teacher_notification(
+            db,
+            classroom=classroom,
+            event_type=ev_type,
+            now=now,
+            mode=mode,
+            power_w=power_w,
+            allow_external_in_demo=True,
+            student_count=s_count,
+        )
+        if entry:
+            notif_result = {
+                "event_type": entry.event_type,
+                "status": entry.delivery_status,
+                "message": entry.message_body,
+                "detail": entry.provider_response,
+            }
 
     return {
         "classroom_code": classroom.code,

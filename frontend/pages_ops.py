@@ -366,7 +366,7 @@ def render_settings(mode: str, classroom_code: str) -> None:
         with t1:
             t_chan = st.selectbox("Alert Channel", channels, index=channels.index(cur_ch))
             t_name = st.text_input("Teacher Name", value=notif_cfg["teacher_name"])
-            t_cool = st.number_input("Alert Cooldown (seconds)", 10, 86400, int(notif_cfg["notify_cooldown_sec"]), step=30)
+            t_cool = st.number_input("Alert Cooldown (seconds)", 1, 86400, int(notif_cfg["notify_cooldown_sec"]), step=5)
         with t2:
             t_ntfy = st.text_input("ntfy.sh Topic (for NTFY_PUSH)", value=notif_cfg.get("ntfy_topic", ""), placeholder="e.g. smartclass-cr101-alert")
             t_phone = st.text_input(

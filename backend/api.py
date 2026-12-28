@@ -1227,7 +1227,7 @@ def get_teacher_notifications(
             "notify_on_free": get_system_setting(db, "notify_on_free", "true").lower() == "true",
             "notify_on_presence": get_system_setting(db, "notify_on_presence", "true").lower() == "true",
             "notify_on_idle_waste": get_system_setting(db, "notify_on_idle_waste", "true").lower() == "true",
-            "notify_cooldown_sec": int(get_system_setting(db, "notify_cooldown_sec", "300") or "300"),
+            "notify_cooldown_sec": int(get_system_setting(db, "notify_cooldown_sec", "5") or "5"),
             "ntfy_topic": ntfy_topic,
             "callmebot_key_set": bool(callmebot_key.strip()),
             "telegram_chat_id": tg_chat,

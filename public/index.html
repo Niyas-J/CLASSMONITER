@@ -560,7 +560,7 @@
                 <option value="DISABLED">Disabled</option>
               </select></div>
               <div><label class="card-label">Teacher / Admin Name</label><input id="tName" value="Admin" /></div>
-              <div><label class="card-label">Cooldown (seconds)</label><input id="tCool" type="number" min="10" max="86400" value="60" /></div>
+              <div><label class="card-label">Cooldown (seconds)</label><input id="tCool" type="number" min="1" max="86400" value="5" /></div>
             </div>
 
             <div id="chanHelpBox" class="card-sub" style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;padding:9px 12px;margin:10px 0;color:#1E3A8A;"></div>
@@ -619,8 +619,8 @@
       if (n) {
         document.getElementById("tName").value = n.teacher_name || "Class Teacher";
         document.getElementById("tPhone").placeholder = `Current: ${n.teacher_phone_masked} (blank to keep)`;
-        document.getElementById("tChan").value = n.notify_channel || "NTFY_PUSH";
-        document.getElementById("tCool").value = n.notify_cooldown_sec || 60;
+        document.getElementById("tChan").value = n.notify_channel || "TELEGRAM_BOT";
+        document.getElementById("tCool").value = n.notify_cooldown_sec ?? 5;
         document.getElementById("tNtfyTopic").value = n.ntfy_topic || "";
         document.getElementById("tCallMeBotKey").placeholder = n.callmebot_key_set ? "Saved (leave blank to keep)" : "Paste CallMeBot key";
         document.getElementById("tTgToken").placeholder = n.telegram_token_set ? "Saved (leave blank to keep)" : "From @BotFather";
@@ -1038,9 +1038,9 @@
         persons_detected: persons,
         send_alert: true
       });
-      setEl("presencePill", d.students_present ? pill(`STUDENTS PRESENT (${persons ?? "AI"})`, "green") : pill("CLASSROOM FREE (0)", "amber"), true);
-      let txt = `Detector: <b>${d.model_used}</b> · Occupancy: <b>${d.occupancy_status}</b>`;
-      if (d.teacher_notification) txt += `<br/>Teacher Text: <b>${d.teacher_notification.status}</b>`;
+      setEl("presencePill", d.students_present ? pill(`STUDENTS PRESENT (Count: ${persons ?? "AI"})`, "green") : pill("NO STUDENTS (Count: 0)", "amber"), true);
+      let txt = `Detector: <b>${d.model_used}</b> · Count: <b>${d.students_present ? (persons ?? "Present") : 0}</b> · Occupancy: <b>${d.occupancy_status}</b>`;
+      if (d.teacher_notification) txt += `<br/>Text (${d.teacher_notification.event_type}): <b>${d.teacher_notification.status}</b>`;
       setEl("camStatusText", txt, true);
       syncSnapshot(true);
     }
@@ -1050,11 +1050,11 @@
       camAutoOn = !camAutoOn;
       const btn = document.getElementById("camAutoBtn");
       if (camAutoOn) {
-        if (btn) btn.textContent = "Auto-Monitor: ON";
+        if (btn) btn.textContent = "Auto-Monitor (5s): ON";
         detectCamNow();
-        camAutoTimer = setInterval(detectCamNow, 3000);
+        camAutoTimer = setInterval(detectCamNow, 5000);
       } else {
-        if (btn) btn.textContent = "Auto-Monitor: OFF";
+        if (btn) btn.textContent = "Auto-Monitor (5s): OFF";
         if (camAutoTimer) { clearInterval(camAutoTimer); camAutoTimer = null; }
       }
     }

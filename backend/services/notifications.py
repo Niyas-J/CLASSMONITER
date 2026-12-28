@@ -42,9 +42,10 @@ def build_presence_message(
     teacher_name: str,
     now: datetime,
     power_w: float | None = None,
+    student_count: int | None = None,
 ) -> str:
-    """Construct a clear, concise SMS/WhatsApp/Push message for the teacher."""
-    ts = now.strftime("%Y-%m-%d %H:%M UTC")
+    """Construct a clear, concise SMS/WhatsApp/Telegram message with student count."""
+    ts = now.strftime("%Y-%m-%d %H:%M:%S UTC")
     if event_type == "CLASSROOM_FREE":
         extra = (
             f" Note: {power_w:.1f}W electrical load is still ON."
@@ -52,18 +53,24 @@ def build_presence_message(
             else ""
         )
         return (
-            f"Hello {teacher_name}, Classroom {classroom.code} ({classroom.name}) is now FREE "
-            f"(no student movement detected for {classroom.occupancy_timeout_sec // 60} min).{extra} [{ts}]"
+            f"Hello {teacher_name}, NO students in Classroom {classroom.code} ({classroom.name}) "
+            f"— Count: 0 students (Classroom FREE).{extra} [{ts}]"
         )
     if event_type == "STUDENTS_PRESENT":
+        if student_count is not None:
+            noun = "student" if student_count == 1 else "students"
+            return (
+                f"Hello {teacher_name}, {student_count} {noun} PRESENT in Classroom {classroom.code} "
+                f"({classroom.name}) — Count: {student_count}. [{ts}]"
+            )
         return (
             f"Hello {teacher_name}, Student presence detected in Classroom {classroom.code} "
-            f"({classroom.name}) — class is now ACTIVE. [{ts}]"
+            f"({classroom.name}) — class is ACTIVE. [{ts}]"
         )
     if event_type == "IDLE_ENERGY_WASTE":
         p_txt = f"{power_w:.1f}W" if power_w is not None else "active load"
         return (
-            f"Alert {teacher_name}: Classroom {classroom.code} is FREE (no students), "
+            f"Alert {teacher_name}: Classroom {classroom.code} is FREE (0 students), "
             f"but electricity ({p_txt}) is still being consumed. Please turn off appliances. [{ts}]"
         )
     return (
@@ -213,13 +220,14 @@ def dispatch_teacher_notification(
     power_w: float | None = None,
     force_send: bool = False,
     allow_external_in_demo: bool = False,
+    student_count: int | None = None,
 ) -> NotificationLog | None:
     """Check preferences/cooldown, send alert when appropriate, and log outcome."""
     settings = get_settings()
     teacher_name = _get_setting(db, "teacher_name", settings.teacher_name)
     teacher_phone = (_get_setting(db, "teacher_phone", settings.teacher_phone) or settings.teacher_phone).replace(" ", "").replace("-", "")
     channel = _get_setting(db, "notify_channel", settings.notify_channel)
-    cooldown_sec = int(_get_setting(db, "notify_cooldown_sec", "300") or "300")
+    cooldown_sec = int(_get_setting(db, "notify_cooldown_sec", "5") or "5")
 
     if not force_send:
         if event_type == "CLASSROOM_FREE" and _get_setting(db, "notify_on_free", "true").lower() != "true":
@@ -229,22 +237,25 @@ def dispatch_teacher_notification(
         if event_type == "IDLE_ENERGY_WASTE" and _get_setting(db, "notify_on_idle_waste", "true").lower() != "true":
             return None
 
-        # Cooldown check to avoid spamming teacher
-        cutoff = now - timedelta(seconds=cooldown_sec)
+        # Cooldown check (small 400ms tolerance so a 5s timer never skips a tick due to jitter)
+        jitter_ms = max(500, cooldown_sec * 1000 - 400)
+        cutoff = now - timedelta(milliseconds=jitter_ms)
         recent = (
             db.query(NotificationLog)
             .filter(
                 NotificationLog.classroom_id == classroom.id,
                 NotificationLog.event_type == event_type,
                 NotificationLog.mode == mode,
-                NotificationLog.created_at >= cutoff,
+                NotificationLog.created_at > cutoff,
             )
             .first()
         )
         if recent:
             return None
 
-    msg = build_presence_message(classroom, event_type, teacher_name, now, power_w=power_w)
+    msg = build_presence_message(
+        classroom, event_type, teacher_name, now, power_w=power_w, student_count=student_count
+    )
 
     # In DEMO mode, only send externally if explicitly triggered (Test button or Live Camera)
     if mode == "DEMO" and not force_send and not allow_external_in_demo:

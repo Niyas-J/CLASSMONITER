@@ -340,7 +340,7 @@ class TeacherNotificationConfigRequest(BaseModel):
     notify_on_free: bool | None = None
     notify_on_presence: bool | None = None
     notify_on_idle_waste: bool | None = None
-    notify_cooldown_sec: int | None = Field(default=None, ge=10, le=86400)
+    notify_cooldown_sec: int | None = Field(default=None, ge=1, le=86400)
     ntfy_topic: str | None = Field(default=None, max_length=128)
     callmebot_api_key: str | None = Field(default=None, max_length=128)
     telegram_bot_token: str | None = Field(default=None, max_length=160)
