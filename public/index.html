@@ -1170,6 +1170,18 @@
       await saveTeacherSettings();
       const res = await apiPost("/api/v1/notifications/test", { classroom_code: classroomCode, event_type: "MANUAL_TEST" });
       showToast("notifToast", `${res.status}: ${res.provider_response}`, res.status === "SENT");
+      if (res.status !== "SENT") {
+        const digits = lastSnap?.notifications?.config?.teacher_phone_digits || "916360792775";
+        const box = document.getElementById("chanHelpBox");
+        if (box) {
+          const waUrl = `https://wa.me/${digits}?text=${encodeURIComponent(res.message_body || "Smart Classroom Alert")}`;
+          const smsUrl = `sms:+${digits}?body=${encodeURIComponent(res.message_body || "Smart Classroom Alert")}`;
+          box.innerHTML += `<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
+            <a class="btn btn-green" style="text-decoration:none;" target="_blank" href="${waUrl}">Send via WhatsApp Now (+${digits})</a>
+            <a class="btn" style="text-decoration:none;" href="${smsUrl}">Open SMS App (+${digits})</a>
+          </div>`;
+        }
+      }
       syncSnapshot(true);
     }
 

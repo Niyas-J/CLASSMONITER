@@ -1187,12 +1187,12 @@ def get_teacher_notifications(
     classroom = _resolve_classroom(db, classroom_code)
     settings = get_settings()
 
-    phone_raw = get_system_setting(db, "teacher_phone", "")
-    channel = get_system_setting(db, "notify_channel", "NTFY_PUSH")
-    ntfy_topic = get_system_setting(db, "ntfy_topic", "")
+    phone_raw = (get_system_setting(db, "teacher_phone", settings.teacher_phone) or settings.teacher_phone).replace(" ", "").replace("-", "")
+    channel = get_system_setting(db, "notify_channel", settings.notify_channel)
+    ntfy_topic = get_system_setting(db, "ntfy_topic", "") or (settings.ntfy_topic or "")
     callmebot_key = get_system_setting(db, "callmebot_api_key", "") or (settings.callmebot_api_key or "")
-    tg_token = get_system_setting(db, "telegram_bot_token", "")
-    tg_chat = get_system_setting(db, "telegram_chat_id", "")
+    tg_token = get_system_setting(db, "telegram_bot_token", "") or (settings.telegram_bot_token or "")
+    tg_chat = get_system_setting(db, "telegram_chat_id", "") or (settings.telegram_chat_id or "")
     webhook_url = get_system_setting(db, "notification_webhook_url", "") or (settings.notification_webhook_url or "")
 
     provider_ready = False
@@ -1218,8 +1218,9 @@ def get_teacher_notifications(
         "mode": m,
         "classroom_code": classroom.code,
         "config": {
-            "teacher_name": get_system_setting(db, "teacher_name", "Class Teacher"),
+            "teacher_name": get_system_setting(db, "teacher_name", settings.teacher_name),
             "teacher_phone_masked": mask_phone(phone_raw),
+            "teacher_phone_digits": "".join(ch for ch in phone_raw if ch.isdigit()),
             "teacher_phone_set": bool(phone_raw.strip()),
             "notify_channel": channel,
             "notify_on_free": get_system_setting(db, "notify_on_free", "true").lower() == "true",
@@ -1257,7 +1258,7 @@ def update_teacher_notification_settings(
     """Save teacher contact & SMS/WhatsApp trigger settings."""
     updates = {
         "teacher_name": req.teacher_name,
-        "teacher_phone": req.teacher_phone,
+        "teacher_phone": req.teacher_phone.replace(" ", "").replace("-", "") if req.teacher_phone is not None else None,
         "notify_channel": req.notify_channel,
         "notify_on_free": str(req.notify_on_free).lower() if req.notify_on_free is not None else None,
         "notify_on_presence": str(req.notify_on_presence).lower() if req.notify_on_presence is not None else None,

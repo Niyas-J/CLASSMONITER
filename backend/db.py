@@ -168,11 +168,14 @@ def ensure_tables_and_seed(engine=None) -> None:
                 "Apple Light",
                 "Dashboard visual theme: Apple Light or Midnight Slate",
             ),
-            "teacher_name": ("Class Teacher", "Recipient teacher name for presence alerts"),
-            "teacher_phone": ("", "Teacher phone number in E.164 format e.g. +919876543210"),
+            "teacher_name": (settings.teacher_name, "Recipient teacher/admin name for presence alerts"),
+            "teacher_phone": (
+                settings.teacher_phone.replace(" ", "").replace("-", ""),
+                "Teacher/admin phone number in E.164 format e.g. +916360792775",
+            ),
             "notify_channel": (
-                "WHATSAPP_TWILIO",
-                "Delivery channel: WHATSAPP_TWILIO, SMS_TWILIO, WHATSAPP_CALLMEBOT, WEBHOOK, or DISABLED",
+                settings.notify_channel,
+                "Delivery channel: WHATSAPP_CALLMEBOT, NTFY_PUSH, TELEGRAM_BOT, WEBHOOK, WHATSAPP_TWILIO, SMS_TWILIO, or DISABLED",
             ),
             "notify_on_free": ("true", "Notify teacher when classroom becomes FREE / no students"),
             "notify_on_presence": ("true", "Notify teacher when students arrive / presence detected"),

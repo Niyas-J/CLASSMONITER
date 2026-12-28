@@ -89,7 +89,7 @@ def _send_via_provider(
         return "NOT_CONFIGURED", "Notification channel is set to DISABLED"
 
     if channel == "NTFY_PUSH":
-        topic = _get_setting(db, "ntfy_topic", "").strip()
+        topic = _get_setting(db, "ntfy_topic", "").strip() or (settings.ntfy_topic or "").strip()
         if not topic:
             return "NOT_CONFIGURED", "Enter your ntfy topic name in Settings (e.g. smartclass-cr101)"
         url = topic if topic.startswith("http") else f"https://ntfy.sh/{topic.lstrip('/')}"
@@ -111,8 +111,8 @@ def _send_via_provider(
             return "FAILED", f"ntfy.sh request error: {exc}"
 
     if channel == "TELEGRAM_BOT":
-        bot_token = _get_setting(db, "telegram_bot_token", "").strip()
-        chat_id = _get_setting(db, "telegram_chat_id", "").strip()
+        bot_token = _get_setting(db, "telegram_bot_token", "").strip() or (settings.telegram_bot_token or "").strip()
+        chat_id = _get_setting(db, "telegram_chat_id", "").strip() or (settings.telegram_chat_id or "").strip()
         if not bot_token or not chat_id:
             return "NOT_CONFIGURED", "Enter Telegram Bot Token and Chat ID in Settings"
         url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
@@ -215,9 +215,10 @@ def dispatch_teacher_notification(
     allow_external_in_demo: bool = False,
 ) -> NotificationLog | None:
     """Check preferences/cooldown, send alert when appropriate, and log outcome."""
-    teacher_name = _get_setting(db, "teacher_name", "Class Teacher")
-    teacher_phone = _get_setting(db, "teacher_phone", "")
-    channel = _get_setting(db, "notify_channel", "NTFY_PUSH")
+    settings = get_settings()
+    teacher_name = _get_setting(db, "teacher_name", settings.teacher_name)
+    teacher_phone = (_get_setting(db, "teacher_phone", settings.teacher_phone) or settings.teacher_phone).replace(" ", "").replace("-", "")
+    channel = _get_setting(db, "notify_channel", settings.notify_channel)
     cooldown_sec = int(_get_setting(db, "notify_cooldown_sec", "300") or "300")
 
     if not force_send:

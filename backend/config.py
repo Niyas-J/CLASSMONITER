@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     ai_contamination: float = 0.05
 
     # Teacher SMS / WhatsApp Notification Credentials (Optional)
+    teacher_name: str = "Admin"
+    teacher_phone: str = "+916360792775"
+    notify_channel: str = "WHATSAPP_CALLMEBOT"
+    ntfy_topic: str | None = None
+    telegram_bot_token: str | None = None
+    telegram_chat_id: str | None = None
     twilio_account_sid: str | None = None
     twilio_auth_token: str | None = None
     twilio_from_number: str | None = None
